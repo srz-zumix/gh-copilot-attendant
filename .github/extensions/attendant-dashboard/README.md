@@ -62,6 +62,24 @@ is required to run the canvas.
 
 ## Dashboard
 
+- **Daily usage** — the normal CLI and VS Code tabs show line charts of AIU, input-plus-output
+  tokens, API requests, and sessions with usage by collector-host local date.
+  Total and model lines share a scale with a vertical axis of rounded ticks
+  and have distinct colors; the total is dashed. Point values appear on hover
+  and focus rather than above points. Select a model to highlight it, or open
+  Values by date for all
+  values. Model session counts may overlap. VS Code counts
+  distinct parent chats with matching model requests, while CLI counts sessions
+  with recorded usage updates. Chart labels show month and day; hover and focus
+  descriptions and Values by date retain the year. Only dates with recorded
+  usage appear, equally spaced; lines join consecutive displayed dates, not
+  necessarily consecutive calendar days. Unavailable values break the line.
+  Incomplete values are marked and uncertain zeroes show `n/a`. CLI snapshot
+  deltas may include usage from earlier dates. The charts follow the current
+  scope and time window; CLI Agent mode selects sessions over the full window,
+  and VS Code Agent filters use cached log details. Top does not truncate chart
+  data. Fusion-only does not include daily charts. Older collectors display an
+  unavailable message; update the CLI or use an up-to-date `source` runner.
 - **Tabs** — switch between Copilot CLI permission statistics and VS Code Copilot Chat usage.
   Each tab keeps its own result; switching only re-runs a tab whose result no longer matches
   the query.
@@ -193,7 +211,8 @@ is required to run the canvas.
   wait), Agent modes, Results, Decision sources, Read-only vs
   read-write, Tool kinds, Commands, Paths, URLs, and Working directories panels.
   Each panel, including Models, Workspaces, and Copilot Fusion, can also be
-  toggled independently. Categories and panels start expanded and retain their
+  toggled independently. Categories and panels start expanded, except Daily
+  usage, which starts collapsed; all retain their
   state across dashboard updates and view changes. CLI and VS Code panels keep
   separate states; matching CLI panels share state with the Fusion-only view.
   Option-clicking any category or panel heading expands all included
@@ -267,8 +286,8 @@ is required to run the canvas.
 - **Copilot CLI usage** — AIU, premium requests, prompt/output tokens, cache
   read/write, uncached input, cache hit rate, API requests, and API time,
   including unfinished sessions. Across CLI and VS Code, AIU totals and unit
-  costs use at most two decimal places; positive values below 0.01 display as
-  `<0.01`. Normal and Fusion-only cards use the same order but retain their
+  costs always show two decimal places (for example `1.00`); positive values
+  below 0.01 display as `<0.01`. Daily usage axis ticks stay compact. Normal and Fusion-only cards use the same order but retain their
   different request/record counting semantics. The normal collector does not
   expose per-metric record coverage, so its aggregate totals do not imply
   Fusion-level completeness. Request usage records and cumulative
@@ -424,7 +443,8 @@ The normalized dataset contains no raw events, tool inputs, or conversation cont
 With `runner: "auto"`, `$COPILOT_ATTENDANT_BIN` is executed when set; otherwise the installed
 `gh copilot-attendant` is used. Only when gh reports that the extension is not installed (or `gh`
 is missing) is the binary built with `go build` into a temporary directory. `runner: "source"`
-always builds.
+always builds. On macOS, source builds also search the standard Homebrew and Go installation
+directories after the inherited `PATH`.
 
 The binary is built from the first `gh-copilot-attendant` checkout (a directory whose `go.mod`
 declares `github.com/srz-zumix/gh-copilot-attendant`) found in this order:

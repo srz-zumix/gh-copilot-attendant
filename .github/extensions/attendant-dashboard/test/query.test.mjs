@@ -6,7 +6,7 @@ import { buildArgv, checkGoRegexp, COMMAND_ACCESS, SANDBOX_STATES, defaultQuery,
 import { RUNNERS } from "../lib/runner.mjs";
 
 test("default query builds the worktree-scoped session command", () => {
-    assert.deepEqual(buildArgv(normalizeQuery()), ["session", "stats", "--period=30d", "--top=20", "--format", "json"]);
+    assert.deepEqual(buildArgv(normalizeQuery()), ["session", "stats", "--include-daily-usage", "--period=30d", "--top=20", "--format", "json"]);
     assert.equal(normalizeQuery().fusionOnly, false);
 });
 

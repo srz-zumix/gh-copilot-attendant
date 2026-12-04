@@ -10,6 +10,7 @@ import vm from "node:vm";
 import * as modelView from "../ui/model-view.mjs";
 import * as workspaceView from "../ui/workspace-view.mjs";
 import * as tableView from "../ui/table-view.mjs";
+import * as dailyView from "../ui/daily-view.mjs";
 import { projectFusion } from "../lib/fusion-data.mjs";
 import { emptyFusionDataset, fusionDataset } from "./fixtures/fusion.mjs";
 import { hookDataset } from "./fixtures/hook.mjs";
@@ -20,7 +21,7 @@ class Element {
         this.children = [];
         this.attributes = {};
         this.events = {};
-        this.style = { setProperty() {} };
+        this.style = { values: {}, setProperty(name, value) { this.values[name] = value; } };
         this.classList = { add() {} };
         this.scrollLeft = 0;
     }
@@ -52,10 +53,11 @@ function renderedPanels(query, data, { storage, filters = FILTERS } = {}) {
     const submitted = [];
     const warnings = [];
     const context = vm.createContext({
-        ...modelView, ...workspaceView, ...tableView, activityFilterError, panelClearPatch, hookActivityView, Intl,
+        ...modelView, ...workspaceView, ...tableView, ...dailyView, activityFilterError, panelClearPatch, hookActivityView, Intl,
         Node: Element, document: {
             querySelector: (selector) => selector === 'meta[name="dashboard-token"]' ? { content: "test" } : null,
             createElement: (tag) => new Element(tag),
+            createElementNS: (_, tag) => new Element(tag),
         },
         localStorage: storage ?? { getItem: () => null, setItem() {} },
         console: { warn: (...args) => warnings.push(args) },
@@ -68,6 +70,98 @@ function renderedPanels(query, data, { storage, filters = FILTERS } = {}) {
     const panels = nodes.flatMap(walk).filter((node) => node.tag === "section");
     return { nodes, panels, submitted, walk, context, warnings };
 }
+
+test("daily usage overlays total and model lines with shared colors and values", () => {
+    const query = normalizeQuery({ source: "vscode" });
+    const row = (key, aiu, incomplete = false) => ({
+        Key: key, Sessions: 1, Requests: 1, AIU: aiu, PromptTokens: 10, OutputTokens: 3, Incomplete: incomplete,
+    });
+    const data = { DailyUsage: { Version: 1, UntimedRequests: 0, Days: [
+        { Date: "2030-01-01", Total: row("", 6), ByModel: [row("model-a", 2), row("model-b", 4)] },
+        { Date: "2030-01-02", Total: row("", 4), ByModel: [row("model-a", 1), row("model-b", 0, true)] },
+        { Date: "2030-01-03", Total: row("", 4), ByModel: [row("model-a", 3), row("model-b", 1)] },
+    ] } };
+    const { nodes, walk, context } = renderedPanels(query, data);
+    const elements = nodes.flatMap(walk);
+    const disclosure = elements.find((node) => node.tag === "details" && node.hasAttribute("data-panel-vscode-daily-usage-disclosure"));
+    assert.equal(disclosure.open, false);
+    const select = elements.find((node) => node.attributes["aria-label"] === "Highlight daily usage model");
+    assert.ok(select);
+    assert.deepEqual(select.children.map((option) => option.attributes.value), ["all", "model:model-a", "model:model-b"]);
+    for (const label of ["AIU", "Tokens (input + output)", "API requests", "Sessions with usage"]) {
+        assert.ok(elements.some((node) => node.attributes["aria-label"] === `${label} by date`), label);
+    }
+    assert.equal(elements.filter((node) => node.tag === "svg").length, 4);
+    const charts = elements.filter((node) => node.tag === "svg");
+    const paths = charts[0].children.filter((node) => node.tag === "path");
+    assert.equal(paths.length, 3);
+    assert.match(paths[2].attributes.class, /daily-total/);
+    assert.equal(new Set(paths.map((path) => path.attributes.style)).size, 3);
+    assert.equal(paths[0].attributes.style, charts[1].children.find((node) => node.tag === "path").attributes.style);
+    const swatches = elements.find((node) => node.className === "legend").children.map((node) => node.style.values["--swatch"]);
+    assert.equal(paths[0].attributes.style, `--series-color: ${swatches[1]}`);
+    assert.equal(paths[1].attributes.style, `--series-color: ${swatches[2]}`);
+    assert.equal(paths[2].attributes.style, `--series-color: ${swatches[0]}`);
+    assert.match(paths[2].attributes.d, /^M50,7 /);
+    const axis = elements.find((node) => node.className === "daily-axis");
+    assert.deepEqual(axis.children.map((node) => node.children.join("")), ["0", "2", "4", "6"]);
+    assert.equal(axis.children[3].style.values.top, "7%");
+    assert.equal(charts[0].children.filter((node) => node.attributes.class === "daily-grid").length, 3);
+    assert.ok(!elements.some((node) => node.className === "daily-value"));
+    assert.ok(Number(paths[0].attributes.d.split(",")[1].split(" ")[0]) > 50);
+    assert.equal((paths[1].attributes.d.match(/M/g) ?? []).length, 2);
+    assert.match(elements.find((node) => node.attributes.title?.startsWith("2030-01-02:")).attributes.title, /model-b: n\/a\*/);
+    assert.equal(elements.filter((node) => node.tag === "summary" && node.children.includes("Values by date")).length, 4);
+    const highlighted = vm.runInContext('dailySelections.vscode = "model:model-a"; dailyUsagePanel(data.DailyUsage, "vscode")', context);
+    const highlightedPaths = walk(highlighted).filter((node) => node.tag === "path").slice(0, 3);
+    assert.doesNotMatch(highlightedPaths[0].attributes.class, /daily-faded/);
+    assert.match(highlightedPaths[1].attributes.class, /daily-faded/);
+    assert.doesNotMatch(highlightedPaths[2].attributes.class, /daily-faded/);
+});
+
+test("daily CLI lines keep incomplete model values unavailable", () => {
+    const query = normalizeQuery({ source: "vscode" });
+    const { context, walk } = renderedPanels(query, {});
+    context.daily = { Version: 1, UntimedSessions: 0, Days: [
+        { Date: "2030-01-01", IncompleteSessions: 0,
+            Total: { AIU: 2, Requests: 1, Sessions: 1, InputTokens: 10, CacheReadTokens: 0, CacheWriteTokens: 0, OutputTokens: 1 },
+            ByModel: [{ Key: "model-a", AIU: 2, Requests: 1, Sessions: 1, InputTokens: 10, CacheReadTokens: 0, CacheWriteTokens: 0, OutputTokens: 1 }] },
+        { Date: "2030-01-02", IncompleteSessions: 1,
+            Total: { AIU: 1, Requests: 0, Sessions: 1, InputTokens: 0, CacheReadTokens: 0, CacheWriteTokens: 0, OutputTokens: 0 },
+            ByModel: [] },
+    ] };
+    const panel = vm.runInContext('dailyUsagePanel(daily, "session")', context);
+    const elements = walk(panel);
+    const chart = elements.find((node) => node.tag === "svg");
+    const paths = chart.children.filter((node) => node.tag === "path");
+    assert.equal(paths.length, 2);
+    assert.match(paths[0].attributes.d, /^M50,[\d.]+$/);
+    assert.match(elements.find((node) => node.attributes.title?.startsWith("2030-01-02:")).attributes.title, /model-a: n\/a\*/);
+});
+
+test("daily chart labels omit the year while descriptions and tables retain it", () => {
+    const { context, walk } = renderedPanels(normalizeQuery({ source: "vscode" }), {});
+    const dates = ["2030-12-31", "2031-01-01", "2032-01-01"];
+    const total = { AIU: 1, Requests: 1, Sessions: 1, PromptTokens: 1,
+        InputTokens: 1, CacheReadTokens: 0, CacheWriteTokens: 0, OutputTokens: 0 };
+    context.daily = {
+        Version: 1, UntimedSessions: 0, UntimedRequests: 0,
+        Days: dates.map((date) => ({ Date: date, Total: total, ByModel: [], IncompleteSessions: 0 })),
+    };
+    for (const source of ["session", "vscode"]) {
+        const elements = walk(vm.runInContext(`dailyUsagePanel(daily, "${source}")`, context));
+        const labels = elements.filter((node) => node.className === "daily-date").map((node) => node.children.join(""));
+        assert.deepEqual(labels, Array(4).fill(["12-31", "01-01", "01-01"]).flat());
+        const columns = elements.filter((node) => node.className === "daily-column");
+        for (const [index, column] of columns.entries()) {
+            assert.ok(column.attributes.title.startsWith(`${dates[index % dates.length]}:`));
+            assert.equal(column.attributes["aria-label"], column.attributes.title);
+        }
+        const tableDates = elements.filter((node) => node.tag === "th" && node.attributes.scope === "row")
+            .map((node) => node.children.join(""));
+        assert.deepEqual(tableDates, Array(4).fill(dates).flat());
+    }
+});
 
 function interactiveFusion(data, { storage, fusionOnly = false, top = 10 } = {}) {
     const query = normalizeQuery({ source: "session", fusionOnly, top });
@@ -627,7 +721,7 @@ test("normal Agent usage headings sort locally and preserve focus and both table
     assert.deepEqual(app.agentRows(), ["Main agent", "Subagents", "Unknown"]);
     const unknownRow = app.walk(app.agentTable()).find((node) => node.tag === "tbody").children[2];
     assert.deepEqual(unknownRow.children.map((cell) => cell.children[0]),
-        ["Unknown", "1", "–", "0", "–", "–", "–", "–", "–", "0", "–", "–", "–"]);
+        ["Unknown", "1", "–", "0.00", "–", "–", "–", "–", "–", "0.00", "–", "–", "–"]);
     app.table().closest(".panel").scrollLeft = 70;
     app.agentTable().closest(".panel").scrollLeft = 120;
     const original = app.agentButton("requests");
@@ -1390,7 +1484,7 @@ test("Fusion-only model shares compare recorded AIU for the listed models", () =
     assert.match(text(share), /Missing AIU is excluded, so incomplete coverage can affect proportions/);
     const segments = walk(share).find((node) => node.className === "bar").children;
     assert.deepEqual(segments.map((node) => node.attributes.title), [
-        "model-a: ≥ 2 AIU (100%)",
+        "model-a: ≥ 2.00 AIU (100%)",
         "model-b: <0.01 AIU (<0.1%)",
     ]);
     assert.match(text(share), /model-a 100%/);
@@ -1401,7 +1495,7 @@ test("Fusion-only model shares compare recorded AIU for the listed models", () =
     const limitedShare = limited.panels.find((panel) =>
         limited.walk(panel).some((node) => node.tag === "h2" && node.children[0] === "Usage share by model"));
     const limitedSegments = limited.walk(limitedShare).find((node) => node.className === "bar").children;
-    assert.deepEqual(limitedSegments.map((node) => node.attributes.title), ["model-a: ≥ 2 AIU (100%)"]);
+    assert.deepEqual(limitedSegments.map((node) => node.attributes.title), ["model-a: ≥ 2.00 AIU (100%)"]);
 });
 
 test("Fusion-only model shares handle unknown models, missing values, zeros, and empty results", () => {
@@ -1427,8 +1521,8 @@ test("Fusion-only model shares handle unknown models, missing values, zeros, and
         view.walk(panel).some((node) => node.tag === "h2" && node.children[0] === "Usage share by model"));
     const segments = view.walk(share).find((node) => node.className === "bar").children;
     assert.deepEqual(segments.map((node) => node.attributes.title), [
-        "model-a: ≥ 2 AIU (67%)",
-        "Unknown model: ≥ 1 AIU (33%)",
+        "model-a: ≥ 2.00 AIU (67%)",
+        "Unknown model: ≥ 1.00 AIU (33%)",
     ]);
     for (const emptyData of [
         { ...data, FusionUsage: { ...data.FusionUsage, ByModel: [missing, partialZero] } },
@@ -1452,7 +1546,7 @@ test("Fusion-only workspace shares match model share semantics and retain worksp
         view.walk(entry).some((node) => node.tag === "h2" && node.children[0] === "Usage share by workspace"));
     const bar = view.walk(panel).find((node) => node.className === "bar");
     assert.deepEqual(bar.children.map((node) => node.attributes.title), [
-        "/fictional/a: ≥ 2 AIU (100%)",
+        "/fictional/a: ≥ 2.00 AIU (100%)",
         "/fictional/b: <0.01 AIU (<0.1%)",
     ]);
     const clear = view.walk(panel).find((node) => node.attributes["data-clear-filter"] === "workspace");
@@ -1531,7 +1625,7 @@ test("Fusion token notation matches normal formatting without overstating partia
         assert.equal(format(value, true), partial, `partial ${value}`);
     }
     assert.equal(context.fusionMetricText(metric(0, 0, 0), 2, context.tokenCount), "–");
-    assert.equal(context.fusionMetricText(metric(0, 1, 1, 1), 2, context.fusionNumber), "0");
+    assert.equal(context.fusionMetricText(metric(0, 1, 1, 1), 2, context.fusionNumber), "0.00");
 
     const displayedValue = (text) => {
         const match = /^≥ ([\d,]+(?:\.\d+)?)([KMBT]?)$/.exec(text);
@@ -1744,7 +1838,7 @@ test("normal and Fusion usage cards share order, notation, and supported derived
         assert.ok(projected.sub.startsWith(original.sub), `${label}: ${projected.sub} vs ${original.sub}`);
     }
     assert.match(filtered.find((card) => card.label === "Premium requests").sub,
-        /4 AIU \/ premium request · 2 \/ 2 records complete · 1 excluded/);
+        /4\.00 AIU \/ premium request · 2 \/ 2 records complete · 1 excluded/);
     assert.match(filtered.find((card) => card.label === "Prompt tokens").sub, /^30% cache hit/);
     assert.equal(ordinary.find((card) => card.label === "API time").value, "0.00000001 ms");
     assert.deepEqual(normal, beforeNormal);
@@ -1779,12 +1873,12 @@ test("Fusion summary ratios reject incomplete, excluded-only, zero-denominator a
             assert.ok(cards.find((card) => card.label === label).sub.startsWith(sub), `${name}: ${label}`);
         }
         if (name === "excluded premium") assert.equal(cards.find((card) => card.label === "Premium requests").value, "–");
-        if (name === "zero premium") assert.equal(cards.find((card) => card.label === "Premium requests").value, "0");
+        if (name === "zero premium") assert.equal(cards.find((card) => card.label === "Premium requests").value, "0.00");
     }
     const zero = completeFusionUsage();
     zero.FusionUsage.Metrics.AIU.Total = 0;
     const cards = summaryCards(renderedPanels(normalizeQuery({ fusionOnly: true }), zero));
-    assert.match(cards.find((card) => card.label === "Premium requests").sub, /^0 AIU \/ premium request/);
+    assert.match(cards.find((card) => card.label === "Premium requests").sub, /^0\.00 AIU \/ premium request/);
 });
 
 test("normal usage cards distinguish unavailable values, recorded zeros and partial prompt totals", () => {
@@ -1796,7 +1890,7 @@ test("normal usage cards distinguish unavailable values, recorded zeros and part
     const view = renderedPanels(normalizeQuery({ source: "session" }), data);
     const cards = summaryCards(view);
     const find = (label) => cards.find((card) => card.label === label);
-    assert.equal(find("Usage (AIU)").value, "0");
+    assert.equal(find("Usage (AIU)").value, "0.00");
     assert.equal(find("Recorded API requests").value, "–");
     assert.equal(find("Premium requests").sub, "– AIU / premium request");
     assert.equal(find("Prompt tokens").value, "≥ 12.3K");
@@ -1921,18 +2015,18 @@ test("normal Agent costs validate raw inputs, recorded zeros, and incomplete or 
     const value = (key, id) => app.text(row(key).children[index(id)]);
     assert.equal(value("complete", "sessions"), "2");
     assert.equal(value("complete", "uncached"), "60");
-    assert.equal(value("complete", "sessionCost"), "1");
-    assert.equal(value("complete", "requestCost"), "1");
+    assert.equal(value("complete", "sessionCost"), "1.00");
+    assert.equal(value("complete", "requestCost"), "1.00");
     assert.equal(value("complete", "tokenCost"), "13,333.33");
     for (const id of ["aiu", "sessionCost", "requestCost", "tokenCost"]) assert.equal(value("missing-aiu", id), "–", id);
     assert.equal(value("missing-request", "requests"), "–");
     assert.equal(value("missing-request", "requestCost"), "–");
-    assert.equal(value("missing-request", "sessionCost"), "1");
+    assert.equal(value("missing-request", "sessionCost"), "1.00");
     assert.equal(value("missing-token", "prompt"), "–");
     assert.equal(value("missing-token", "cacheWrite"), "–");
     assert.equal(value("missing-token", "tokenCost"), "–");
-    assert.equal(value("missing-token", "requestCost"), "1");
-    for (const id of ["sessionCost", "requestCost", "tokenCost"]) assert.equal(value("zero", id), "0", id);
+    assert.equal(value("missing-token", "requestCost"), "1.00");
+    for (const id of ["sessionCost", "requestCost", "tokenCost"]) assert.equal(value("zero", id), "0.00", id);
     assert.equal(value("zero-denominators", "sessionCost"), "–");
     assert.equal(value("zero-denominators", "requestCost"), "–");
     assert.equal(value("unsafe-token", "tokenCost"), "–");
@@ -2209,7 +2303,7 @@ test("Fusion-only Models selects one unit cost with comparison bars and sorts lo
     assert.equal(app.modelUnit("Session").attributes["aria-pressed"], "false");
     assert.match(app.text(app.modelButton("unit").children[0]), /^AIU \/ record$/);
     assert.deepEqual(app.modelNames(), ["model-b", "model-a"]);
-    assert.deepEqual(costs(), ["0.75", "1"]);
+    assert.deepEqual(costs(), ["0.75", "1.00"]);
     assert.deepEqual(widths(), [["75%"], ["100%"]]);
     assert.equal(app.walk(app.modelTable()).filter((node) => node.tag === "th" &&
         app.text(node).startsWith("AIU / ")).length, 1);
@@ -2238,13 +2332,13 @@ test("Fusion-only Models selects one unit cost with comparison bars and sorts lo
     app.modelUnit("Session").events.click();
     assert.equal(app.text(app.modelButton("unit").children[0]), "AIU / session");
     assert.deepEqual(app.modelNames(), ["model-b", "model-a"]);
-    assert.deepEqual(costs(), ["3", "1"]);
+    assert.deepEqual(costs(), ["3.00", "1.00"]);
     assert.deepEqual(widths()[0], ["100%"]);
     assert.ok(Math.abs(parseFloat(widths()[1][0]) - 100 / 3) < 1e-10);
     app.modelUnit("1M tokens").events.click();
     assert.equal(app.text(app.modelButton("unit").children[0]), "AIU / 1M tokens");
     assert.deepEqual(app.modelNames(), ["model-a", "model-b"]);
-    assert.deepEqual(costs(), ["13,333.33", "10,000"]);
+    assert.deepEqual(costs(), ["13,333.33", "10,000.00"]);
     assert.deepEqual(widths(), [["100%"], ["75%"]]);
     app.modelButton("unit").events.click();
     assert.deepEqual(app.modelNames(), ["model-b", "model-a"]);
@@ -2261,7 +2355,7 @@ test("Fusion-only Workspaces selects one unit cost with comparison bars, sorting
     const widths = () => app.workspaceRows().map((row) => row.children.at(-1).children[0].children.map((bar) => bar.style.width));
     assert.equal(app.workspaceUnit("Usage record").attributes["aria-pressed"], "true");
     assert.deepEqual(app.workspaceNames(), ["/fictional/workspace-b", "/fictional/workspace-a"]);
-    assert.deepEqual(costs(), ["0.75", "1"]);
+    assert.deepEqual(costs(), ["0.75", "1.00"]);
     assert.deepEqual(widths(), [["75%"], ["100%"]]);
     assert.equal(app.walk(app.workspaceTable()).filter((node) => node.tag === "th" &&
         app.text(node).startsWith("AIU / ")).length, 1);
@@ -2277,11 +2371,11 @@ test("Fusion-only Workspaces selects one unit cost with comparison bars, sorting
     app.workspaceUnit("Session").events.click();
     assert.equal(app.text(app.workspaceButton("unit").children[0]), "AIU / session");
     assert.deepEqual(app.workspaceNames(), ["/fictional/workspace-b", "/fictional/workspace-a"]);
-    assert.deepEqual(costs(), ["3", "1"]);
+    assert.deepEqual(costs(), ["3.00", "1.00"]);
     app.workspaceUnit("1M tokens").events.click();
     assert.equal(app.text(app.workspaceButton("unit").children[0]), "AIU / 1M tokens");
     assert.deepEqual(app.workspaceNames(), ["/fictional/workspace-a", "/fictional/workspace-b"]);
-    assert.deepEqual(costs(), ["13,333.33", "10,000"]);
+    assert.deepEqual(costs(), ["13,333.33", "10,000.00"]);
     assert.deepEqual(widths(), [["100%"], ["75%"]]);
 
     app.workspaceRows()[0].children[0].children[0].events.click();
@@ -2335,7 +2429,7 @@ test("Fusion-only Models keeps incomplete costs unavailable and small or recorde
     assert.equal(cost("model-b"), "<0.01");
     assert.equal(bars("model-b")[0].style.width, "100%");
     assert.match(bars("model-b")[0].attributes.title, /AIU \/ record: <0\.01$/);
-    assert.equal(cost("Unknown model"), "0");
+    assert.equal(cost("Unknown model"), "0.00");
     assert.equal(bars("Unknown model").length, 0);
     for (const direction of ["desc", "asc"]) {
         app.modelButton("unit").events.click();
@@ -2354,7 +2448,7 @@ test("Fusion-only Models keeps incomplete costs unavailable and small or recorde
         isolated.FusionUsage.ByModel = [only];
         const single = interactiveFusion(isolated, { fusionOnly: true });
         const cells = single.modelRows()[0].children;
-        assert.equal(single.text(cells.at(-2)), unavailable ? "–" : "0");
+        assert.equal(single.text(cells.at(-2)), unavailable ? "–" : "0.00");
         assert.equal(cells.at(-1).children[0].children.length, 0);
     }
 });
@@ -2412,12 +2506,12 @@ test("Fusion-only Models handles empty results and invalid or unavailable prefer
     }
 });
 
-test("AIU formatting is capped at two decimals while API time retains small values", () => {
+test("AIU formatting always shows two decimals while API time retains small values", () => {
     const { context } = renderedPanels(normalizeQuery({ source: "session", fusionOnly: true }), projectFusion(fusionDataset()));
     const format = (value) => vm.runInContext(`fusionNumber(${value})`, context);
     for (const [value, expected] of [
-        [0, "0"], [0.0000000000001, "<0.01"], [0.0099, "<0.01"],
-        [0.01, "0.01"], [1, "1"], [12.34567, "12.35"], [1234.567, "1,234.57"],
+        [0, "0.00"], [0.0000000000001, "<0.01"], [0.0099, "<0.01"],
+        [0.01, "0.01"], [1, "1.00"], [12.34567, "12.35"], [1234.567, "1,234.57"],
     ]) {
         assert.equal(format(value), expected);
         assert.ok(!/[eE]/.test(format(value)));
@@ -2425,9 +2519,9 @@ test("AIU formatting is capped at two decimals while API time retains small valu
         assert.ok(!fraction || fraction.replace(/\D/g, "").length <= 2);
     }
     assert.equal(vm.runInContext("fusionLowerBoundNumber(12.349)", context), "12.34");
-    assert.equal(vm.runInContext("fusionLowerBoundNumber(0.009)", context), "0");
+    assert.equal(vm.runInContext("fusionLowerBoundNumber(0.009)", context), "0.00");
     assert.equal(vm.runInContext("fusionDuration(0.0000000000001)", context), "1.000e-13 ms");
-    assert.equal(vm.runInContext("fusionNumber(0)", context), "0");
+    assert.equal(vm.runInContext("fusionNumber(0)", context), "0.00");
     assert.equal(vm.runInContext("fusionDuration(0)", context), "0 ms");
 });
 
