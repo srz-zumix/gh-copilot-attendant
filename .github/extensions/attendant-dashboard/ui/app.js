@@ -89,6 +89,8 @@ function num(n) {
 
 const aiuFmt = new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const aiuTickFmt = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+const aiuSmallTickFmt = new Intl.NumberFormat("en", { maximumSignificantDigits: 3 });
+const aiuTick = (value) => value !== 0 && Math.abs(value) < 1 ? aiuSmallTickFmt.format(value) : aiuTickFmt.format(value);
 
 function aiu(n) {
     const value = n ?? 0;
@@ -887,7 +889,7 @@ function dailyUsagePanel(daily, source) {
         const domain = dailyScale(dailyDomain(values), { integer: metric.key !== "AIU" });
         const plots = values.map((value) => dailyLine(value, domain));
         const text = (value, row) => `${value === null ? "n/a" : metric.key === "AIU" ? aiu(value) : num(value)}${row.incomplete ? "*" : ""}`;
-        const tickText = (value) => metric.key === "AIU" && Math.abs(value) < 10_000 ? aiuTickFmt.format(value) : big(value);
+        const tickText = (value) => metric.key === "AIU" && Math.abs(value) < 10_000 ? aiuTick(value) : big(value);
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("class", "daily-line-chart");
         svg.setAttribute("viewBox", `0 0 ${rows.length * 100} 100`);
