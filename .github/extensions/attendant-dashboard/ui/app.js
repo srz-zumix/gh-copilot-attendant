@@ -8,6 +8,7 @@ import { WORKSPACE_UNITS, hasWorkspaceUsage, normalizeWorkspaceView, sortWorkspa
 import { normalizeTableView, sortTableEntries, toggleTableSort } from "./table-view.mjs";
 import { activityFilterError, panelClearPatch } from "./filter-view.mjs";
 import { hookActivityView } from "./hook-view.mjs";
+import { DAILY_METRICS, dailyDomain, dailyLine, dailyModels, dailyRows, dailyScale, dailyY } from "./daily-view.mjs";
 
 const token = document.querySelector('meta[name="dashboard-token"]').content;
 const $ = (id) => document.getElementById(id);
@@ -53,9 +54,10 @@ let meta = null;
 let formQueryKey = "";
 let filtersKey = "";
 let loadingTimer = null;
+const dailySelections = { session: "all", vscode: "all" };
 const disclosureState = {
     activity: true, fusion: true, usage: true, permissions: true, "fusion-usage": true, "vscode-usage": true, "vscode-tools": true,
-    "hook-details": false,
+    "hook-details": false, "panel-session-daily-usage": false, "panel-vscode-daily-usage": false,
 };
 const EXCLUDED_BULK_DISCLOSURES = new Set(["usage", "permissions"]);
 
@@ -85,7 +87,10 @@ function num(n) {
     return fmt.format(Math.round(n ?? 0));
 }
 
-const aiuFmt = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+const aiuFmt = new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const aiuTickFmt = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+const aiuSmallTickFmt = new Intl.NumberFormat("en", { maximumSignificantDigits: 3 });
+const aiuTick = (value) => value !== 0 && Math.abs(value) < 1 ? aiuSmallTickFmt.format(value) : aiuTickFmt.format(value);
 
 function aiu(n) {
     const value = n ?? 0;
@@ -849,6 +854,109 @@ function sessionUsageFilterNote(data) {
         : "limited to sessions with a matching Agent mode request";
 }
 
+function dailyUsagePanel(daily, source) {
+    if (daily?.Version !== 1 || !Array.isArray(daily.Days)) {
+        return h("p", { class: "muted small" },
+            "Daily usage is unavailable. Update gh copilot-attendant to a version with daily usage support.");
+    }
+    const models = dailyModels(daily);
+    const selected = dailySelections[source];
+    let model = selected.startsWith("model:") ? selected.slice(6) : null;
+    if (model !== null && !models.includes(model)) {
+        dailySelections[source] = "all";
+        model = null;
+    }
+    const series = [
+        { label: "Total", color: "var(--text-color-default, #1f2328)", rows: dailyRows(daily, source) },
+        ...models.map((name, i) => ({
+            label: name || "(not reported)", model: name,
+            color: `color-mix(in srgb, hsl(${(i * 137.508 + 220) % 360} 85% 50%) 75%, var(--text-color-default, #1f2328))`,
+            rows: dailyRows(daily, source, name),
+        })),
+    ];
+    const rows = series[0].rows;
+    const select = h("select", {
+        "aria-label": "Highlight daily usage model",
+        onchange: (event) => {
+            dailySelections[source] = event.target.value;
+            render();
+        },
+    },
+    h("option", { value: "all", selected: model === null }, "All models"),
+    models.map((name) => h("option", { value: `model:${name}`, selected: name === model }, name || "(not reported)")));
+    const charts = DAILY_METRICS.map((metric) => {
+        const values = series.map((entry) => entry.rows.map((row) => row.values?.[metric.key] ?? null));
+        const domain = dailyScale(dailyDomain(values), { integer: metric.key !== "AIU" });
+        const plots = values.map((value) => dailyLine(value, domain));
+        const text = (value, row) => `${value === null ? "n/a" : metric.key === "AIU" ? aiu(value) : num(value)}${row.incomplete ? "*" : ""}`;
+        const tickText = (value) => metric.key === "AIU" && Math.abs(value) < 10_000 ? aiuTick(value) : big(value);
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("class", "daily-line-chart");
+        svg.setAttribute("viewBox", `0 0 ${rows.length * 100} 100`);
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("aria-hidden", "true");
+        const shape = (tag, attrs) => {
+            const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+            for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+            svg.append(el);
+        };
+        for (const tick of domain.ticks) {
+            const y = dailyY(tick, domain);
+            shape("line", { class: tick === 0 ? "daily-zero" : "daily-grid", x1: 0, y1: y, x2: rows.length * 100, y2: y });
+        }
+        for (const index of [...series.keys()].slice(1).concat(0)) {
+            const entry = series[index];
+            const total = index === 0;
+            const faded = !total && model !== null && entry.model !== model;
+            const style = `--series-color: ${entry.color}`;
+            shape("path", { class: `daily-line${total ? " daily-total" : ""}${faded ? " daily-faded" : ""}`, style, d: plots[index].path });
+            for (const point of plots[index].points) {
+                if (point) shape("circle", { class: `daily-point${total ? " daily-total-point" : ""}${faded ? " daily-faded" : ""}`,
+                    style, cx: point.x, cy: point.y, r: total ? 5 : 3 });
+            }
+        }
+        const table = h("table", null,
+            h("thead", null, h("tr", null, h("th", { scope: "col" }, "Date"),
+                series.map((entry) => h("th", { scope: "col" }, entry.label)))),
+            h("tbody", null, rows.map((row, i) => h("tr", null,
+                h("th", { scope: "row" }, row.date),
+                series.map((entry, j) => h("td", null, text(values[j][i], entry.rows[i])))))));
+        return h("div", { class: "daily-chart" },
+            h("h3", null, metric.label),
+            h("div", { class: "daily-plot" },
+                h("div", { class: "daily-axis", "aria-hidden": "true" },
+                    domain.ticks.map((tick) => {
+                        const label = h("span", { class: "daily-tick" }, tickText(tick));
+                        label.style.setProperty("top", `${dailyY(tick, domain)}%`);
+                        return label;
+                    })),
+                h("div", { class: "daily-scroll" },
+                    h("div", { class: "daily-columns", role: "list", "aria-label": `${metric.label} by date` },
+                        svg,
+                        rows.map((row, i) => {
+                            const description = `${row.date}: ${series.map((entry, j) => `${entry.label}: ${text(values[j][i], entry.rows[i])}`).join("; ")}`;
+                            return h("div", { class: "daily-column", role: "listitem", title: description, "aria-label": description, tabindex: "0" },
+                                h("div", { class: "daily-track" }),
+                                h("div", { class: "daily-date" },
+                                    typeof row.date === "string" ? row.date.replace(/^\d{4}-/, "") : row.date));
+                        })))),
+            h("details", { class: "daily-values" },
+                h("summary", null, "Values by date"),
+                h("div", { class: "daily-scroll" }, table)));
+    });
+    const unplaced = source === "session" ? daily.UntimedSessions : daily.UntimedRequests;
+    return panel("Daily usage", "recorded updates · local dates", [
+        h("label", { class: "daily-select" }, "Highlight model ", select),
+        legend(series.map((entry, i) => [i === 0 ? "Total (dashed)" : entry.label, entry.color])),
+        h("p", { class: "muted small" }, source === "session"
+            ? "Snapshots are attributed to their recorded date and may include earlier usage. * marks incomplete breakdowns; n/a is not zero. Model session counts can overlap."
+            : "Sessions count distinct parent chats with matching model requests. Model session counts can overlap. * marks incomplete usage attributes; n/a is not zero."),
+        unplaced > 0 ? h("p", { class: "muted small" }, `${num(unplaced)} ${source === "session" ? "sessions contain untimed usage" : "requests have no usable timestamp"} and cannot be placed on the chart.`) : null,
+        rows.length ? charts : h("p", { class: "muted small" }, "No dated usage recorded in the selected window."),
+        rows.length ? h("p", { class: "muted small" }, "Only dates with recorded usage are shown, equally spaced. Lines join consecutive displayed dates, which may not be consecutive calendar days. Scroll horizontally to see all dates.") : null,
+    ], { wide: true });
+}
+
 function renderSessionUsage(data) {
     // Older CLI builds do not report usage; keep the permission-only layout for them.
     if (data.UsageSessions === undefined) return [];
@@ -895,6 +1003,7 @@ function renderSessionUsage(data) {
         h(
             "div",
             { class: "grid" },
+            dailyUsagePanel(data.DailyUsage, "session"),
             modelSharePanel,
             data.Fusion != null ? fusionPanel(data.Fusion) : null,
             modelUsagePanel,
@@ -2115,6 +2224,7 @@ function renderVscode(data) {
             h(
                 "div",
                 { class: "grid" },
+                dailyUsagePanel(data.DailyUsage, "vscode"),
                 ...modelPanels(models, "vscode"),
                 ...workspacePanels(workspaces, "vscode", topNote),
                 data.UserQuestions != null ? askUserPanel(data.UserQuestions, "vscode") : null,

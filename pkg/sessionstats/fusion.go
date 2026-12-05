@@ -116,6 +116,16 @@ func Collect(opts copilotext.PermissionStatsOptions) (*Stats, error) {
 	return &Stats{PermissionStats: stats, Fusion: fusion.stats, SessionActivity: fusion.activity, HookActivity: hook, UsageAgentModes: usageModes}, nil
 }
 
+// EnableDailyUsage requests daily metrics when the shared collector supports them.
+func EnableDailyUsage(opts *copilotext.PermissionStatsOptions) error {
+	daily, ok := any(opts).(interface{ EnableDailyUsage() })
+	if !ok {
+		return fmt.Errorf("daily usage requires a newer go-gh-extension collector")
+	}
+	daily.EnableDailyUsage()
+	return nil
+}
+
 type rawEvent struct {
 	ID        string          `json:"id"`
 	AgentID   string          `json:"agentId"`
