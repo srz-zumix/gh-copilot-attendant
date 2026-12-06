@@ -33,6 +33,7 @@ func NewStatsCmd() *cobra.Command {
 	var commands []string
 	var paths []string
 	var urls []string
+	var includeDailyUsage bool
 	var top int
 	var exporter cmdutil.Exporter
 
@@ -48,6 +49,8 @@ and "session.shutdown" snapshots are combined without double counting. Model bre
 use request records or "modelMetrics"; checkpoint-only usage may have no model or token
 breakdown. Unattributed usage is reported as unknown, never inferred from model names.
 Model request counts are API requests, not permission requests.
+Use --include-daily-usage with JSON output to include untruncated daily usage totals
+and model breakdowns. Snapshot deltas are attributed to their recorded local dates.
 
 Agent mode counts group permission requests by their recorded "agentMode" at evaluation
 start, with approval/denial outcomes. Missing modes are unknown; session mode changes and
@@ -182,6 +185,11 @@ to usage in UsageAgentModes.`,
 			opts.Path = paths
 			opts.URL = urls
 
+			if includeDailyUsage {
+				if err := sessionstats.EnableDailyUsage(&opts); err != nil {
+					return fmt.Errorf("enable daily usage: %w", err)
+				}
+			}
 			stats, err := sessionstats.Collect(opts)
 			if err != nil {
 				return fmt.Errorf("collect session stats: %w", err)
@@ -214,6 +222,7 @@ to usage in UsageAgentModes.`,
 	f.StringArrayVar(&commands, "command", nil, "only count requests that include this exact command identifier; may be repeated to match multiple commands")
 	f.StringArrayVar(&paths, "path", nil, "only count requests with a recorded path matching this regular expression; may be repeated to match any of multiple patterns")
 	f.StringArrayVar(&urls, "url", nil, "only count requests with a recorded URL matching this regular expression; may be repeated to match any of multiple patterns")
+	f.BoolVar(&includeDailyUsage, "include-daily-usage", false, "include daily usage totals and model breakdowns in JSON output")
 	f.IntVar(&top, "top", 10, "keep only the top N entries per statistic (0 keeps every entry)")
 	cmd.MarkFlagsMutuallyExclusive("all", "cwd", "worktree")
 	cmd.MarkFlagsMutuallyExclusive("since", "period")

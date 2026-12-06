@@ -71,6 +71,8 @@ export function projectVscode(data, query) {
     const models = new Map();
     const agents = new Map();
     const workspaces = new Map();
+    const daily = dataset.DailyVersion === 1 ? new Map() : null;
+    let untimedRequests = 0;
     for (const session of dataset.Sessions) {
         if (typeof session.ID !== "string" || typeof session.Workspace !== "string" || !Array.isArray(session.Logs)) {
             throw new Error("Invalid VS Code session detail");
@@ -79,6 +81,7 @@ export function projectVscode(data, query) {
         const seenInvocations = new Set();
         let counted = false;
         let questionSession = false;
+        const sessionDays = new Map();
         const ws = {
             Key: session.Workspace, Sessions: 0, Turns: 0, LLMRequests: 0, ToolCalls: 0,
             InputTokens: 0, OutputTokens: 0, CachedTokens: 0, UsageAIU: 0,
@@ -91,6 +94,29 @@ export function projectVscode(data, query) {
             }
             if (seenLogs.has(log.ID) || (patterns.length && (log.Main || !log.Agents.some(matches)))) continue;
             seenLogs.add(log.ID);
+            if (daily) {
+                if (!Array.isArray(log.Daily)) throw new Error("Invalid VS Code daily log details");
+                untimedRequests += number(log, "UntimedLLMRequests", true);
+                for (const day of log.Daily) {
+                    if (typeof day.Date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day.Date) || !Array.isArray(day.ByModel)) {
+                        throw new Error("Invalid VS Code daily log detail");
+                    }
+                    const byModel = sessionDays.get(day.Date) ?? new Map();
+                    sessionDays.set(day.Date, byModel);
+                    for (const row of day.ByModel) {
+                        if (typeof row.Key !== "string" || typeof row.Incomplete !== "boolean") {
+                            throw new Error("Invalid VS Code daily model detail");
+                        }
+                        const entry = byModel.get(row.Key) ?? { Key: row.Key, Requests: 0, AIU: 0, PromptTokens: 0, OutputTokens: 0, Incomplete: false };
+                        entry.Incomplete ||= row.Incomplete;
+                        entry.Requests += number(row, "Requests", true);
+                        entry.AIU += number(row, "UsageAIU");
+                        entry.PromptTokens += number(row, "InputTokens", true);
+                        entry.OutputTokens += number(row, "OutputTokens", true);
+                        byModel.set(row.Key, entry);
+                    }
+                }
+            }
             const turns = number(log, "Turns", true);
             const calls = number(log, "ToolCalls", true);
             const requests = number(log, "LLMRequests", true);
@@ -143,6 +169,28 @@ export function projectVscode(data, query) {
             agents.set(invocation.Agent, entry);
             counted = true;
         }
+        if (daily) {
+            for (const [date, byModel] of sessionDays) {
+                if (!byModel.size) continue;
+                let day = daily.get(date);
+                if (!day) {
+                    day = { Date: date, Total: { Sessions: 0, Requests: 0, AIU: 0, PromptTokens: 0, OutputTokens: 0, Incomplete: false }, models: new Map() };
+                    daily.set(date, day);
+                }
+                day.Total.Sessions++;
+                for (const entry of byModel.values()) {
+                    const model = day.models.get(entry.Key) ?? { Key: entry.Key, Sessions: 0, Requests: 0, AIU: 0, PromptTokens: 0, OutputTokens: 0, Incomplete: false };
+                    model.Sessions++;
+                    model.Incomplete ||= entry.Incomplete;
+                    day.Total.Incomplete ||= entry.Incomplete;
+                    for (const field of ["Requests", "AIU", "PromptTokens", "OutputTokens"]) {
+                        model[field] += entry[field];
+                        day.Total[field] += entry[field];
+                    }
+                    day.models.set(entry.Key, model);
+                }
+            }
+        }
         if (questionSession) result.UserQuestions.Sessions++;
         if (counted) {
             result.Sessions++;
@@ -171,5 +219,13 @@ export function projectVscode(data, query) {
     result.ByModel = ordered(models, (row) => row.Requests, query.top);
     result.ByAgent = ordered(agents, (row) => row.Total, query.top);
     result.ByWorkspace = ordered(workspaces, (row) => row.ToolCalls + row.LLMRequests + row.Turns, query.top);
+    if (daily) {
+        result.DailyUsage = {
+            Version: 1, UntimedRequests: untimedRequests,
+            Days: [...daily.values()].sort((a, b) => a.Date.localeCompare(b.Date)).map(({ models, ...day }) => ({
+                ...day, ByModel: [...models.values()].sort((a, b) => a.Key.localeCompare(b.Key)),
+            })),
+        };
+    }
     return result;
 }

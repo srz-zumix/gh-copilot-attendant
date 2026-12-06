@@ -27,6 +27,7 @@ const EXTENSION_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 export const REPO_ROOT = path.resolve(EXTENSION_DIR, "..", "..", "..");
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
+const MACOS_GO_DIRS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin"];
 
 export class RunError extends Error {
     constructor(message, { stderr = "", code = null, aborted = false } = {}) {
@@ -191,7 +192,13 @@ export async function findRepoCheckout({ repoRoot = REPO_ROOT, cwd } = {}) {
     }
 }
 
-async function buildFromSource({ repoRoot, cwd }) {
+export function sourceBuildEnvironment(env = process.env, platform = process.platform, goDirs = MACOS_GO_DIRS) {
+    if (platform !== "darwin") return env;
+    const inherited = env.PATH === undefined ? ["/usr/bin", "/bin"] : [env.PATH];
+    return { ...env, PATH: [...inherited, ...goDirs].filter(Boolean).join(path.delimiter) };
+}
+
+async function buildFromSource({ repoRoot, cwd, env }) {
     const root = await findRepoCheckout({ repoRoot, cwd });
     if (!root) {
         const searched = cwd ? `${repoRoot} or ${path.resolve(cwd)} and its parents` : repoRoot;
@@ -201,7 +208,9 @@ async function buildFromSource({ repoRoot, cwd }) {
     const dir = path.join(os.tmpdir(), `attendant-dashboard-${hash}`);
     await mkdir(dir, { recursive: true });
     const bin = path.join(dir, process.platform === "win32" ? "gh-copilot-attendant.exe" : "gh-copilot-attendant");
-    const result = await execCapture("go", ["build", "-o", bin, "."], { cwd: root, timeoutMs: 300_000 });
+    const result = await execCapture("go", ["build", "-o", bin, "."], {
+        cwd: root, timeoutMs: 300_000, env: sourceBuildEnvironment(env),
+    });
     if (result.code !== 0) {
         throw new RunError(`go build failed (exit ${result.code})`, { stderr: result.stderr, code: result.code });
     }
@@ -229,7 +238,7 @@ async function probeGh() {
  */
 export async function resolveRunner(mode = "auto", { repoRoot = REPO_ROOT, cwd, env = process.env } = {}) {
     if (!RUNNERS.includes(mode)) throw new RunError(`runner must be one of ${RUNNERS.join(", ")}`);
-    if (mode === "source") return buildFromSource({ repoRoot, cwd });
+    if (mode === "source") return buildFromSource({ repoRoot, cwd, env });
     if (mode === "auto" && env.COPILOT_ATTENDANT_BIN) {
         const bin = env.COPILOT_ATTENDANT_BIN;
         await access(bin).catch(() => {
@@ -239,7 +248,7 @@ export async function resolveRunner(mode = "auto", { repoRoot = REPO_ROOT, cwd, 
     }
     const probe = await probeGh();
     if (probe.ok) return { cmd: "gh", prefix: ["copilot-attendant"], label: `gh ${probe.version}` };
-    if (mode === "auto" && probe.missing) return buildFromSource({ repoRoot, cwd });
+    if (mode === "auto" && probe.missing) return buildFromSource({ repoRoot, cwd, env });
     throw new RunError("gh copilot-attendant is not available", { stderr: probe.stderr });
 }
 
@@ -272,8 +281,15 @@ function errorTail(stderr) {
  */
 export async function runStats(runner, argv, options = {}) {
     const started = Date.now();
-    const result = await execCapture(runner.cmd, [...runner.prefix, ...argv], options);
-    const warnings = parseWarnings(result.stderr);
+    let result = await execCapture(runner.cmd, [...runner.prefix, ...argv], options);
+    const warnings = [];
+    if (result.code !== 0 && argv.includes("--include-daily-usage") &&
+        (/unknown flag:\s*--include-daily-usage(?:\s|$)/i.test(result.stderr) ||
+        /daily usage requires a newer go-gh-extension collector/i.test(result.stderr))) {
+        result = await execCapture(runner.cmd, [...runner.prefix, ...argv.filter((arg) => arg !== "--include-daily-usage")], options);
+        warnings.push("Daily usage is unavailable; update gh copilot-attendant to a version with daily usage support.");
+    }
+    warnings.push(...parseWarnings(result.stderr));
     if (result.code !== 0) {
         const requestedMode = argv.some((arg) => arg === "--agent-mode" || arg.startsWith("--agent-mode="));
         if (requestedMode && /unknown flag:\s*--agent-mode(?:\s|$)/i.test(result.stderr)) {

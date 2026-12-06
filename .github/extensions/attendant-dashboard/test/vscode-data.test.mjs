@@ -86,3 +86,21 @@ test("unsupported versions and invalid counters fail explicitly", () => {
     data.LogDetails.Sessions[0].Logs[0].Turns = -1;
     assert.throws(() => projectVscode(data, query()), /Turns/);
 });
+
+test("daily projection deduplicates parent chats and shared logs after agent filtering", () => {
+    const data = vscodeDataset();
+    data.LogDetails.DailyVersion = 1;
+    for (const session of data.LogDetails.Sessions) {
+        for (const log of session.Logs) {
+            log.UntimedLLMRequests = 0;
+            log.Daily = [{ Date: "2030-01-01", ByModel: log.ByModel.map((model) => ({ ...model, Incomplete: false })) }];
+        }
+    }
+    const full = projectVscode(data, query(["Explore", "Other"], 1));
+    const day = full.DailyUsage.Days[0];
+    assert.equal(day.Total.Sessions, 2);
+    assert.equal(day.Total.Requests, full.LLMRequests);
+    assert.equal(day.ByModel.find((entry) => entry.Key === "a").Sessions, 2);
+    assert.equal(day.ByModel.find((entry) => entry.Key === "a").Requests, 4);
+    assert.equal(day.Total.PromptTokens, 150);
+});

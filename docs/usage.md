@@ -982,7 +982,7 @@ gh copilot-attendant session stats \
   [--command-access <read-only|read-write>]... [--kind <kind>]... \
   [--decision-source <source>]... [--command <identifier>]... \
   [--path <pattern>]... [--sandbox <applied|not-applied|unknown>]... \
-  [--url <pattern>]... [--top <n>] \
+  [--url <pattern>]... [--include-daily-usage] [--top <n>] \
   [--format <format>] [--jq <expression>] [--template <template>]
 ```
 
@@ -997,6 +997,14 @@ requests, AIU, and token counts), including unfinished sessions, summed overall
 and broken down by working directory. Usage is not recorded per permission
 request: `--agent-mode` selects sessions through matching requests, while other
 permission filters do not affect usage totals.
+
+`--include-daily-usage` (default false) adds `DailyUsage` version 1 to JSON
+output. It groups usage updates by the CLI host's local calendar date and
+includes untruncated totals and model rows. Session counts are distinct per day
+and may overlap across models or dates. Snapshot deltas are attributed to the
+date recorded and may include earlier usage; incomplete breakdowns and untimed
+sessions are reported. Scope, time bounds, and Agent mode selection follow the
+overall usage totals; other permission filters and `--top` do not affect it.
 
 `HOOK_ACTIVITY`, `HOOK_TOOL`, and `HOOK_TARGET` (versioned `HookActivity` in
 JSON) separately count recorded `permissionRequest` and `preToolUse` hook

@@ -199,6 +199,7 @@ gh copilot-attendant session stats --period 7d --result denied
 gh copilot-attendant session stats --period 7d --permission-mode assisted \
   --decision-source human_response --result approved --kind shell
 gh copilot-attendant session stats --period 7d --sandbox applied
+gh copilot-attendant session stats --period 7d --include-daily-usage --format json
 ```
 
 Inspect the last seven days of local Copilot CLI activity in the current git
@@ -222,6 +223,9 @@ this is not a continuous-activity measurement. When `--agent-mode` is selected,
 the heatmap counts matching permission requests by request time. With `--sandbox`,
 it counts completed executions by completion time instead. With both filters,
 the execution must be linked to a request in a selected Agent mode.
+The dashboard also graphs daily usage totals and model breakdowns for CLI and
+VS Code logs; see the [usage guide](docs/usage.md#session-stats) for coverage
+and snapshot limitations.
 
 ### vscode
 

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ import {
     parseWarnings,
     resolveRunner,
     runStats,
+    sourceBuildEnvironment,
 } from "../lib/runner.mjs";
 import { artifactsDir } from "../lib/store.mjs";
 import { composePrompt, summarize } from "../lib/summary.mjs";
@@ -51,6 +53,17 @@ test("unsupported Agent mode flags produce an actionable error even before a lon
         runStats({ cmd: node, prefix: ["-e", script, "--"] }, ["session", "stats", "--agent-mode=plan"]),
         /does not support --agent-mode; update it or choose an up-to-date source runner/,
     );
+});
+
+test("older CLIs retain ordinary statistics when daily usage is unsupported", async () => {
+    const script = `if (process.argv.includes("--include-daily-usage")) {
+        console.error("unknown flag: --include-daily-usage"); process.exit(1);
+    }
+    console.log(JSON.stringify({Sessions: 1}));`;
+    const result = await runStats({ cmd: node, prefix: ["-e", script, "--"] },
+        ["session", "stats", "--include-daily-usage"]);
+    assert.equal(result.data.Sessions, 1);
+    assert.match(result.warnings[0], /Daily usage is unavailable/);
 });
 
 test("unsupported permission result and command-access flags suggest an updated CLI", async () => {
@@ -111,6 +124,62 @@ test("findRepoCheckout prefers repoRoot, then searches cwd and its parents", asy
         );
     } finally {
         await rm(tmp, { recursive: true, force: true });
+    }
+});
+
+test("source builds find Go in macOS fallback directories without overriding PATH", { skip: process.platform === "win32" }, async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "attendant-go-"));
+    try {
+        const preferred = path.join(tmp, "preferred tools");
+        const fallback = path.join(tmp, "fallback tools");
+        const unusable = path.join(tmp, "unusable");
+        await Promise.all([preferred, fallback, unusable].map((dir) => mkdir(dir)));
+        await writeFile(path.join(preferred, "go"), "#!/bin/sh\nprintf preferred\n", { mode: 0o755 });
+        await writeFile(path.join(fallback, "go"), "#!/bin/sh\nprintf fallback\n", { mode: 0o755 });
+        await writeFile(path.join(unusable, "go"), "#!/bin/sh\nprintf unusable\n", { mode: 0o644 });
+
+        const inherited = { PATH: preferred, KEEP: "value" };
+        const env = sourceBuildEnvironment(inherited, "darwin", [fallback]);
+        assert.equal((await execCapture("go", [], { cwd: tmp, env })).stdout, "preferred");
+        assert.equal(inherited.PATH, preferred);
+        assert.equal(env.KEEP, "value");
+
+        const fallbackEnv = sourceBuildEnvironment({ PATH: "" }, "darwin", [fallback]);
+        assert.equal((await execCapture("go", [], { cwd: tmp, env: fallbackEnv })).stdout, "fallback");
+        const missingPathEnv = sourceBuildEnvironment({}, "darwin", [fallback]);
+        assert.deepEqual(missingPathEnv.PATH.split(path.delimiter), ["/usr/bin", "/bin", fallback]);
+
+        await assert.rejects(execCapture("go", [], {
+            cwd: tmp, env: sourceBuildEnvironment({ PATH: "" }, "linux", [fallback]),
+        }), (error) => error.code === "ENOENT");
+        await assert.rejects(execCapture("go", [], {
+            cwd: tmp, env: sourceBuildEnvironment({ PATH: "" }, "darwin", [unusable]),
+        }), (error) => error.code === "EACCES");
+
+        await writeFile(path.join(preferred, "go"), "#!/bin/sh\nexit 17\n", { mode: 0o755 });
+        const failed = await execCapture("go", [], { cwd: tmp, env });
+        assert.equal(failed.code, 17);
+    } finally {
+        await rm(tmp, { recursive: true, force: true });
+    }
+});
+
+test("source runner passes its environment to the Go build", { skip: process.platform === "win32" }, async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "attendant-source-"));
+    const checkout = path.join(tmp, "checkout");
+    const hash = createHash("sha256").update(checkout).digest("hex").slice(0, 12);
+    const buildDir = path.join(os.tmpdir(), `attendant-dashboard-${hash}`);
+    try {
+        const bin = path.join(tmp, "bin");
+        await Promise.all([mkdir(bin), mkdir(checkout)]);
+        await writeFile(path.join(checkout, "go.mod"), `module ${MODULE_PATH}\n`);
+        await writeFile(path.join(bin, "go"), "#!/bin/sh\nexit 17\n", { mode: 0o755 });
+        await assert.rejects(
+            resolveRunner("source", { repoRoot: checkout, env: { ...process.env, PATH: bin } }),
+            /go build failed \(exit 17\)/,
+        );
+    } finally {
+        await Promise.all([rm(tmp, { recursive: true, force: true }), rm(buildDir, { recursive: true, force: true })]);
     }
 });
 

@@ -361,6 +361,12 @@ unfinished sessions. Request usage records and cumulative checkpoints/shutdown
 snapshots are combined without double counting. Model request counts are
 separate from permission requests. The model breakdown uses request records or
 `modelMetrics` and appears as `MODEL_USAGE` / `ByModelUsage`.
+`--include-daily-usage` (default false) exports `DailyUsage` version 1 in JSON:
+local-date totals and untruncated model rows, with incomplete breakdowns and
+untimed sessions. It follows usage scope, time bounds, and Agent mode selection;
+other permission filters and `--top` do not apply. Snapshot deltas may include
+earlier usage and are attributed to their recorded dates. Session counts can
+overlap across models and days.
 `HOOK_ACTIVITY` / `HOOK_TOOL` / `HOOK_TARGET` and JSON `HookActivity` version 1
 separately count recorded allow and deny hook decisions, output states, and
 processing outcomes. They exclude older no-decision records without rewriting
@@ -500,11 +506,33 @@ not `vscode stats`. The source depends on the harness, not the VS Code version.
 The dashboard defaults Top to 20; Reset and an empty Top field also use 20.
 Previously saved Top values are preserved.
 
+The normal CLI and VS Code Usage panels include line charts of daily AIU, input-plus-output
+tokens, API requests, and sessions with usage. Total and model lines share a
+scale with a vertical axis of rounded ticks and have distinct colors; the total
+is dashed. Point values are shown on hover and focus rather than above points.
+Select a model to
+highlight it, or open Values by date for all values. Dates use the collector
+host's local time; chart labels show month and day, while hover and focus
+descriptions and Values by date retain the year. Only dates with recorded
+usage appear, equally spaced; lines join consecutive displayed dates, not
+necessarily consecutive calendar days, and unavailable values break the line.
+VS Code counts distinct parent chats with matching model requests;
+CLI counts sessions with recorded usage updates. Model session counts overlap.
+Incomplete metrics are marked and uncertain zeroes show `n/a`. CLI snapshot
+deltas may include earlier usage. The graph follows the current scope and time
+filters and is not truncated by Top. CLI Agent mode selects sessions over the
+whole window, while VS Code Agent filters project cached log details. Fusion-only
+does not show the graph. Older collectors show an unavailable message instead
+of fabricated values.
+
 In the GitHub Copilot app, the `copilot-attendant-dashboard` canvas (provided by
 `.github/extensions/attendant-dashboard` in this repository) visualizes the same
 `session stats` and `vscode stats` results. See its
 [README](../../.github/extensions/attendant-dashboard/README.md) for open inputs
 and actions.
+
+On macOS, the `source` runner searches standard Homebrew and Go installation
+directories after the inherited `PATH`.
 
 Period offers This month and Last month using the browser's local calendar
 boundaries. This month runs from month start to now; Last month ends exclusively
@@ -544,8 +572,9 @@ missing AIU is excluded, so incomplete coverage can affect proportions.
 The cards and Models, Workspaces, and Agent usage tables follow the normal
 view's order and notation where comparable, but usage records are not API
 requests. Both views show cache read, cache write, and uncached input totals.
-AIU and AIU unit costs use at most two decimal places in both CLI and VS Code
-views; positive values below 0.01 display as `<0.01`.
+AIU and AIU unit costs always show two decimal places (for example `1.00`) in
+both CLI and VS Code views; positive values below 0.01 display as `<0.01`.
+Daily usage axis ticks stay compact.
 Counts retain source-specific semantics. Fusion model and workspace token bars
 require complete prompt, cache read, cache write, uncached input, and output
 totals, with prompt equal to the sum of its components. Cache hit requires
@@ -613,7 +642,8 @@ list at ten and report unlisted decision counts. An older CLI without tool
 breakdowns requires an update or the `source` runner. Fusion-only and VS Code
 views exclude the panel.
 Each panel, including Models, Workspaces, and Copilot Fusion, also collapses
-independently. Categories and panels start expanded and keep their state across
+independently. Categories and panels start expanded, except Daily usage, which
+starts collapsed; all keep their state across
 dashboard updates and view changes. CLI and VS Code panels keep separate
 states; matching CLI panels share state with the Fusion-only view. A panel's
 Clear button remains available when collapsed and does not toggle the panel.

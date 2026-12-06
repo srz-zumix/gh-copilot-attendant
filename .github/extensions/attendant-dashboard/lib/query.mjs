@@ -295,6 +295,7 @@ export function normalizeQuery(patch = {}, base = defaultQuery()) {
 export function buildArgv(query, source = query.source) {
     if (!SOURCES.includes(source)) throw new QueryError(`source must be one of ${SOURCES.join(", ")}`);
     const argv = [source, "stats"];
+    if (source === "session") argv.push("--include-daily-usage");
     if (query.scope === "all") argv.push("--all");
     else if (query.scope === "cwd") argv.push(`--cwd=${query.path}`);
     else if (query.path) argv.push(`--worktree=${query.path}`);
