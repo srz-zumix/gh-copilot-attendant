@@ -265,7 +265,7 @@ function render() {
     }
     const tableStates = [
         "data-fusion-phase-sort", "data-agent-sort", "data-fusion-model-sort", "data-fusion-workspace-sort",
-        "data-activity-page", "data-clear-panel",
+        "data-activity-page", "data-clear-panel", "data-daily-model-select",
         ...Object.keys(disclosureState).map((name) => `data-${name}-toggle`),
     ].map((attribute) => ({
         attribute,
@@ -877,6 +877,7 @@ function dailyUsagePanel(daily, source) {
     const rows = series[0].rows;
     const select = h("select", {
         "aria-label": "Highlight daily usage model",
+        "data-daily-model-select": source,
         onchange: (event) => {
             dailySelections[source] = event.target.value;
             render();
