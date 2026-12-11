@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/go-github/v93/github"
 	"github.com/srz-zumix/go-gh-extension/pkg/gh"
@@ -45,6 +47,36 @@ type Fetcher interface {
 	DailyUserMetrics(ctx context.Context, day string) ([]*github.CopilotUserDailyMetrics, bool, error)
 	DailyRepositoryMetrics(ctx context.Context, day string) ([]*github.CopilotRepositoryDailyMetrics, bool, error)
 	DailyUserTeamsMetrics(ctx context.Context, day string) ([]*github.CopilotUserTeamsDailyMetrics, bool, error)
+	AccountTypeByID(ctx context.Context, id int64) (string, error)
+}
+
+const defaultFetchConcurrency = 4
+
+// UserBillingInfo represents per-user billing data collected for a specific period.
+type UserBillingInfo struct {
+	Login            string
+	Amount           *float64 // net charges in USD; nil if no amount was reported
+	GrossAmount      *float64 // charges before discounts in USD; nil if no amount was reported
+	SpendingLimit    *float64 // in USD; nil if no current user budget was available
+	BudgetSKUUnknown bool     // effective budget was returned without a verified product
+	Status           string
+	PeriodStart      string // YYYY-MM-01
+	PeriodEnd        string // last day of the month, or the retrieval day while the month is in progress
+	PeriodToDate     bool   // the month had not ended when the charges were retrieved
+	// EndMonth holds charges for the month containing the last report day when it differs
+	// from the month containing the first report day; nil otherwise.
+	EndMonth           *UserBillingMonth
+	RetrievedAt        time.Time
+	EnforcementEnabled bool // whether "stop usage when limit reached" is enabled
+}
+
+// UserBillingMonth represents AI credit charges for one additional calendar month.
+type UserBillingMonth struct {
+	Amount      *float64 // net charges in USD; nil if no amount was reported or the request failed
+	GrossAmount *float64 // charges before discounts in USD; nil if no amount was reported or the request failed
+	PeriodStart string   // YYYY-MM-01
+	PeriodEnd   string   // last day of the month, or the retrieval day while the month is in progress
+	ToDate      bool     // the month had not ended when the charges were retrieved
 }
 
 // CollectOptions controls which reports are collected.
@@ -70,11 +102,24 @@ type Dataset struct {
 	Users        []UserDay
 	Repositories []*github.CopilotRepositoryDailyMetrics
 	UserTeams    []*github.CopilotUserTeamsDailyMetrics
+	UserBillings []UserBillingInfo // per-user billing data when IncludeUserBilling is set
+	// BillingEnterprise is the override slug for an organization report, when set.
+	BillingEnterprise string
 	// Missing lists the days without a report per family.
 	Missing  map[Family][]string
 	Warnings []string
 
-	ideMonthSupplement *ideMonthSupplement
+	ideMonthSupplement     *ideMonthSupplement
+	organizationAccountIDs map[int64]bool
+}
+
+func (d *Dataset) userReportDays() []UserDay {
+	if len(d.organizationAccountIDs) == 0 {
+		return d.Users
+	}
+	return slices.DeleteFunc(slices.Clone(d.Users), func(user UserDay) bool {
+		return d.organizationAccountIDs[user.UserID]
+	})
 }
 
 // StartDay returns the first day of the window.
@@ -231,7 +276,102 @@ func Collect(ctx context.Context, f Fetcher, opts CollectOptions) (*Dataset, err
 			return nil, fmt.Errorf("reports are missing: %s", describeMissing(ds.Missing))
 		}
 	}
+	if sections.Has(SectionUser) {
+		if err := classifyUserReportAccounts(ctx, f, ds, opts.Concurrency, progress); err != nil {
+			return nil, fmt.Errorf("classify user report accounts: %w", err)
+		}
+	}
 	return ds, nil
+}
+
+func classifyUserReportAccounts(ctx context.Context, f Fetcher, ds *Dataset, concurrency int, progress func(string, ...any)) error {
+	var ids []int64
+	seen := make(map[int64]bool)
+	for _, user := range ds.Users {
+		if user.UserID > 0 && !seen[user.UserID] {
+			ids = append(ids, user.UserID)
+			seen[user.UserID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return ctx.Err()
+	}
+	progress("Checking account types for %d accounts in the users report...", len(ids))
+	lookupCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	types := make([]string, len(ids))
+	failures := make([]error, len(ids))
+	runUserJobs(lookupCtx, len(ids), concurrency, func(i int) {
+		accountType, err := f.AccountTypeByID(lookupCtx, ids[i])
+		if err != nil {
+			failures[i] = err
+			if githubRequestStatus(err) == "rate_limited" {
+				stop()
+			}
+			return
+		}
+		types[i] = accountType
+	})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	organizations := make(map[int64]bool)
+	var unknown int
+	var firstErr error
+	for i, accountType := range types {
+		switch accountType {
+		case "Organization":
+			organizations[ids[i]] = true
+		case "":
+			unknown++
+			if err := failures[i]; err != nil && (firstErr == nil || githubRequestStatus(err) == "rate_limited") {
+				firstErr = err
+			}
+		}
+	}
+	ds.organizationAccountIDs = organizations
+	if len(organizations) > 0 {
+		progress("Excluded %d confirmed organization account(s) from per-user sections", len(organizations))
+	}
+	if unknown > 0 {
+		note := fmt.Sprintf("GitHub account type could not be confirmed for %d account(s); those rows were kept in the per-user sections", unknown)
+		ds.Warnings = append(ds.Warnings, note)
+		if firstErr != nil {
+			progress("Warning: %s: %v", note, firstErr)
+		} else {
+			progress("Warning: %s", note)
+		}
+	}
+	return nil
+}
+
+func runUserJobs(ctx context.Context, count, concurrency int, work func(int)) {
+	if concurrency < 1 {
+		concurrency = defaultFetchConcurrency
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range min(concurrency, count) {
+		wg.Go(func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				work(i)
+			}
+		})
+	}
+submit:
+	for i := range count {
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			break submit
+		}
+	}
+	close(jobs)
+	wg.Wait()
 }
 
 func collectIDEMonthSupplement(ctx context.Context, f Fetcher, ds *Dataset, concurrency int, progress func(string, ...any)) (*ideMonthSupplement, error) {
@@ -287,7 +427,7 @@ func describeMissing(missing map[Family][]string) string {
 // and the days whose report was not found. The first error cancels the remaining requests.
 func fetchDaily[T any](ctx context.Context, days []string, concurrency int, fetch func(context.Context, string) ([]T, bool, error)) ([]T, []string, error) {
 	if concurrency < 1 {
-		concurrency = 4
+		concurrency = defaultFetchConcurrency
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -84,6 +84,96 @@ func TestRenderCopilotMetricsIssueBody(t *testing.T) {
 	assert.Contains(t, out, "[!WARNING]")
 }
 
+func TestRenderCopilotMetricsUserBilling(t *testing.T) {
+	sections, err := copilotmetrics.ParseSections([]string{"all"})
+	require.NoError(t, err)
+	ds := &copilotmetrics.Dataset{
+		Days:              []string{"2031-04-02"},
+		BillingEnterprise: "fixture-ent",
+		UserBillings: []copilotmetrics.UserBillingInfo{
+			{
+				Login: "fixture-member", Amount: new(0.0), GrossAmount: new(2.5), SpendingLimit: new(50.0),
+				Status: "success", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30",
+			},
+			{
+				Login: "fixture-inherited", SpendingLimit: new(75.0), BudgetSKUUnknown: true,
+				Status: "partial", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30",
+			},
+		},
+	}
+	s := copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+		Sections: sections, IncludeUserBilling: true, IncludeRichMetrics: true,
+	})
+	md := RenderCopilotMetricsMarkdown(s)
+	assert.Contains(t, md, "## By user (billing)")
+	assert.Contains(t, md, "2031-04-01 through 2031-04-30")
+	provenance := "Charges are enterprise-wide (fixture-ent) and can include usage from other organizations. Budgets are from the same enterprise."
+	assert.Contains(t, md, provenance)
+	assert.Contains(t, md, "Gross is before discounts; net is after discounts.")
+	assert.Contains(t, md, "Usage % compares each month's gross amount with the current budget")
+	assert.Contains(t, md, "| # | User | Gross | Net | Usage % | Budget | Status |")
+	assert.NotContains(t, md, "An asterisk marks a month-to-date column.")
+	assert.Contains(t, md, "| 1 | fixture-member | $2.50 | $0.00 | 5.0% | $50.00 | success |")
+	assert.Contains(t, md, "| 2 | fixture-inherited | n/a | n/a | n/a | $75.00 (effective; SKU unknown) | partial |")
+	assert.Contains(t, md, "could not be verified as an AI credit budget")
+
+	out, err := RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{Rich: true})
+	require.NoError(t, err)
+	assert.Contains(t, out, `id="section-heading-user-billing"`)
+	assert.Contains(t, out, "2031-04-01 through 2031-04-30")
+	assert.Contains(t, out, provenance)
+	assert.Contains(t, out, `<tr><td class="num">1</td><td class="">fixture-member</td><td class="num heatmap">$2.50</td><td class="num heatmap">$0.00</td><td class="num heatmap">5.0%</td><td class="num heatmap">$50.00</td><td class="">success</td></tr>`)
+	assert.Contains(t, out, `<td class="num heatmap">$75.00 (effective; SKU unknown)</td>`)
+	assert.Contains(t, out, "could not be verified as an AI credit budget")
+}
+
+func TestRenderCopilotMetricsUserBillingEndMonth(t *testing.T) {
+	ds := &copilotmetrics.Dataset{
+		Days: []string{"2031-04-20", "2031-05-09"},
+		UserBillings: []copilotmetrics.UserBillingInfo{{
+			Login: "fixture-member", Amount: new(2.5), GrossAmount: new(4.0), SpendingLimit: new(25.0), BudgetSKUUnknown: true, Status: "success",
+			PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30",
+			EndMonth: &copilotmetrics.UserBillingMonth{
+				Amount: new(20.0), GrossAmount: new(29.17), PeriodStart: "2031-05-01", PeriodEnd: "2031-05-10", ToDate: true,
+			},
+		}},
+	}
+	s := copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+		Sections: copilotmetrics.SectionSet{copilotmetrics.SectionUser: true}, IncludeUserBilling: true,
+	})
+	md := RenderCopilotMetricsMarkdown(s)
+	assert.Contains(t, md, "2031-04-01 through 2031-04-30 and for 2031-05-01 through 2031-05-10 (month to date)")
+	assert.Contains(t, md, "| # | User | Gross 2031-04 | Net 2031-04 | Usage % 2031-04 | Gross 2031-05* | Net 2031-05* | Usage % 2031-05* | Budget | Status |")
+	assert.Contains(t, md, "| 1 | fixture-member | $4.00 | $2.50 | 16.0% (estimate) | $29.17 | $20.00 | 116.7% (estimate) | $25.00 (effective; SKU unknown) | success |")
+	assert.Contains(t, md, "Percentages based on it are marked as estimates.")
+	assert.Contains(t, md, "An asterisk marks a month-to-date column.")
+
+	out, err := RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, out, `<th scope="col" class="num heatmap" aria-sort="none"><button class="sort-button" type="button">Gross <span class="billing-month">2031-04</span></button></th>`)
+	assert.Contains(t, out, `<th scope="col" class="num heatmap" aria-sort="none"><button class="sort-button" type="button">Usage % <span class="billing-month">2031-05*</span></button></th>`)
+	assert.Contains(t, out, `<td class="num heatmap">$29.17</td><td class="num heatmap">$20.00</td><td class="num heatmap">116.7% (estimate)</td><td class="num heatmap">$25.00 (effective; SKU unknown)</td><td class="">success</td>`)
+	assert.Contains(t, out, `.replace(/^\$/, "")`, "dollar amounts must be sortable")
+}
+
+func TestFormatCopilotMetricsUserBudgetUsage(t *testing.T) {
+	tests := []struct {
+		name          string
+		gross, budget *float64
+		want          string
+	}{
+		{name: "missing budget", gross: new(1.0), want: "n/a"},
+		{name: "zero budget", gross: new(1.0), budget: new(0.0), want: "n/a"},
+		{name: "negative budget", gross: new(1.0), budget: new(-1.0), want: "n/a"},
+		{name: "reported zero gross", gross: new(0.0), budget: new(20.0), want: "0.0%"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, formatCopilotMetricsUserBudgetUsage(tt.gross, copilotmetrics.UserBillingRow{SpendingLimitUSD: tt.budget}))
+		})
+	}
+}
+
 func TestRenderCopilotMetricsHTML(t *testing.T) {
 	out, err := RenderCopilotMetricsHTML(testCopilotMetricsSummary())
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ dashboard behavior.
 
 ## Contents
 
+- [AI credit usage and billing budgets](#billing)
 - [Copilot extensions and code review settings](#copilot)
 - [Copilot CLI permission hook](#hook)
 - [Organization and enterprise metrics](#metrics)
@@ -20,6 +21,118 @@ below each command. For shell completion setup, run
 `gh copilot-attendant completion --help`.
 
 ## Commands
+
+### billing
+
+#### billing ai-credit
+
+```sh
+gh copilot-attendant billing ai-credit \
+  [--org [HOST/]ORG | --enterprise [HOST/]ENTERPRISE | --user [HOST/]USER] \
+  [--cost-center <id>] [--day <1-31>] \
+  [--filter-user <login> | --organization <org>] \
+  [--format json] [--group-by <none|model|product|sku>] [--jq <expression>] \
+  [--model <model>] [--month <1-12>] [--product <product>] \
+  [--template <template>] [--year <year>]
+```
+
+Views the AI credit usage billed to an organization, an enterprise, or a
+user's personal account. The caller needs billing access to the selected
+account, for example as an organization or enterprise owner or billing
+manager. Amounts are in USD (1 AI credit = $0.01). The API does not report the
+included AI credit allowance or how much of it remains; use
+[billing budget](#billing-budget) for configured spending limits.
+
+Without `--group-by`, every usage line is listed with its product, SKU, model,
+unit, price, and gross, discount, and net quantities and amounts, followed by
+the total. `--group-by` sums the lines by the selected key, ordered by net
+amount. In both tables, `GROSS %` is each row's gross amount as a percentage
+of the total gross amount after filters, or `n/a` if the total is not
+positive. When the summed lines use different units, the unit is shown as
+`mixed` and the quantities are left empty.
+
+- `--cost-center`: only include usage of this cost center ID (optional;
+  requires `--enterprise`).
+- `--day`: day of the month to report, from 1 to 31 (optional; default is the
+  whole month).
+- `--enterprise`: report on an enterprise as `[HOST/]ENTERPRISE`.
+- `--filter-user`: only include usage of this user (optional; not available
+  with `--user` or `--organization`).
+- `--format`: output JSON when set to `json` (optional; default is a table).
+  Without `--group-by`, the raw report, including token counts, is exported;
+  otherwise the grouped summary is exported.
+- `--group-by`: sum usage by `none`, `model`, `product`, or `sku` (optional;
+  default `none`).
+- `--jq` / `-q`: filter JSON with a jq expression (optional; requires
+  `--format json`).
+- `--model`: only include usage of this model (optional).
+- `--month`: month to report, from 1 to 12 (optional; default is the current
+  month).
+- `--org`: report on an organization as `[HOST/]ORG` (optional; default is
+  the owner of the current repository, falling back to the owner as a user).
+- `--organization`: only include usage of this organization (optional;
+  requires `--enterprise`; mutually exclusive with `--filter-user`).
+- `--product`: only include usage of this product (optional).
+- `--template` / `-t`: format JSON with a Go template (optional; requires
+  `--format json`).
+- `--user`: report on a user's personal account as `[HOST/]USER`.
+- `--year`: year to report (optional; default is the current year).
+
+At most one of `--org`, `--enterprise`, or `--user` may be set. Without them,
+the owner of the current repository is used as the organization; when the
+organization endpoint returns 404 (for example, a personal account), the owner
+is retried as a user. User usage requires a token with the `user` scope
+(`gh auth refresh -s user`).
+
+```sh
+# List this month's AI credit usage of an organization
+gh copilot-attendant billing ai-credit --org example-org
+
+# Sum an enterprise's usage in March 2031 by model
+gh copilot-attendant billing ai-credit --enterprise example-enterprise \
+  --year 2031 --month 3 --group-by model
+```
+
+#### billing budget
+
+```sh
+gh copilot-attendant billing budget \
+  [--org [HOST/]ORG | --enterprise [HOST/]ENTERPRISE] \
+  [--filter-user <login>] [--format json] [--jq <expression>] \
+  [--scope <scope>] [--sku <sku>] [--template <template>]
+```
+
+Lists the billing budgets configured for an organization or enterprise. Every
+page is fetched. Budgets are spending limits in USD (1 AI credit = $0.01); they
+are not the included AI credit allowance. Each row shows the budget ID, type,
+product SKU, scope, entity, user, budget amount, consumed and remaining amounts
+when the API reports them, whether further usage is stopped, whether alerts are
+sent, and the expiry date. A negative remaining amount means usage exceeded the
+budget. When `--filter-user` is set and the API returns the user's effective
+budget, it is shown above the table.
+
+- `--enterprise`: list budgets of an enterprise as `[HOST/]ENTERPRISE`.
+- `--filter-user`: only include budgets that apply to this user (optional).
+- `--format`: output JSON when set to `json` (optional; default is a table).
+- `--jq` / `-q`: filter JSON with a jq expression (optional; requires
+  `--format json`).
+- `--org`: list budgets of an organization as `[HOST/]ORG` (optional; default
+  is the owner of the current repository).
+- `--scope`: only include budgets of this scope, such as `enterprise`,
+  `organization`, `repository`, `cost_center`, or `user` (optional).
+- `--sku`: only include budgets of this product SKU, such as `ai_credits`,
+  compared case-insensitively (optional). JSON `total_count` then counts the
+  kept budgets.
+- `--template` / `-t`: format JSON with a Go template (optional; requires
+  `--format json`).
+
+At most one of `--org` or `--enterprise` may be set. Without them, the owner
+of the current repository is used as the organization.
+
+```sh
+# List the AI credit budgets of an organization
+gh copilot-attendant billing budget --org example-org --sku ai_credits
+```
 
 ### copilot
 
@@ -729,11 +842,12 @@ to stop decisions immediately.
 ```sh
 gh copilot-attendant metrics report \
   (--org [HOST/]ORG | --enterprise [HOST/]ENTERPRISE) \
-  [--allow-public] [--create-issue | --issue <number> | --pages] \
+  [--allow-public] [--billing-enterprise <slug>] \
+  [--create-issue | --issue <number> | --pages] \
   [--day <YYYY-MM-DD> | --since <time> [--until <time>]] \
-  [--format <md|html>]... [--label <label>]... [--output-dir <dir>] \
-  [--repo [HOST/]OWNER/REPO | -R [HOST/]OWNER/REPO] [--rich] \
-  [--section <section>]... [--strict] [--title <title>] [--top <n>]
+  [--format <md|html>]... [--include-user-billing] [--label <label>]... \
+  [--output-dir <dir>] [--repo [HOST/]OWNER/REPO | -R [HOST/]OWNER/REPO] \
+  [--rich] [--section <section>]... [--strict] [--title <title>] [--top <n>]
 ```
 
 Reads the Copilot usage metrics reports of an organization or enterprise and
@@ -761,6 +875,15 @@ Exactly one of `--org` or `--enterprise` is required.
 
 - `--allow-public`: allow publishing to a public repository (optional, default
   `false`). Publishing to a public repository fails without it.
+- `--billing-enterprise`: read per-user billing from the owning enterprise
+  instead of the organization (optional; no override by default).
+  Requires `--org`, `--include-user-billing`, and `--section user` or
+  `--section all`. Use just the slug from `/enterprises/<slug>`; it uses the
+  same GitHub host and authentication as `--org`. Net charges are
+  enterprise-wide and can include usage from other organizations. Budgets are
+  also from the enterprise. The metrics and the list of users shown stay
+  organization-scoped. The token must have access to the enterprise billing
+  APIs; an organization admin alone may not have access.
 - `--create-issue`: create an issue in `--repo` whose body is a short overview,
   and attach the rendered reports to it as issue artifacts (optional, default
   `false`). Mutually exclusive with `--issue`.
@@ -783,6 +906,26 @@ Exactly one of `--org` or `--enterprise` is required.
   and then restores their screen state. May be repeated or comma separated.
   Multiple formats require `--output-dir`, `--create-issue`, or `--issue`;
   with `--pages`, they require `--output-dir`.
+- `--include-user-billing`: add a "By user (billing)" table with `--section user`
+  or `--section all` (optional, default `false`). It shows gross (before
+  discounts) and net (after discounts) AI credit amounts in USD for the
+  calendar month containing the first report day, plus current per-user budgets.
+  If the last report day falls in a different month, the table also shows both
+  amounts for that month. In the two-month table, `*` marks a month to date;
+  its amounts run through the retrieval day (UTC). Both amounts come from the
+  same usage request per user and month. The initial order and `--top` use the
+  first month's net amount. For Enterprise billing, users without a visible
+  individual AI credit budget get a separate effective budget lookup. That
+  amount can come from an inherited limit. If its product cannot be verified,
+  it is marked `effective; SKU unknown`; a known non-AI credit budget is not
+  shown. Budget usage is `100 * gross amount / current budget` for each
+  displayed month, including past months. It is not GitHub's AI credit usage
+  meter. Percentages based on an unknown SKU are labeled `estimate`. A missing
+  gross amount or a missing or nonpositive budget produces `n/a`. Budgets are
+  not historical limits or included allowances. A reported zero amount is
+  shown as `$0.00`; an empty usage result is not a failed request. Billing
+  access is separate from usage metrics access. If either API fails, the
+  report keeps available values and writes a warning to stderr.
 - `--issue`: attach the rendered reports as artifacts to this existing issue
   (optional).
 - `--label`: label to add to the created issue (optional, may be repeated).
@@ -930,7 +1073,11 @@ Exactly one of `--org` or `--enterprise` is required.
 - `--section`: `kpi`, `trend`, `feature`, `language`, `model`, `ide`,
   `repository`, `team`, `user`, or `all` (optional, default every section
   except `user`). May be repeated or comma separated. The per-user ranking is
-  opt-in.
+  opt-in. GitHub is queried once per distinct positive account ID before
+  applying `--top`. Confirmed organization accounts are omitted from the
+  per-user tables and charts, including billing. Rows without a verified
+  account type are kept. Lookup failures produce a warning but do not fail
+  the report. Other sections are not filtered.
 - `--since`: first day of a range of 1-day reports (optional, `YYYY-MM-DD`,
   RFC3339, or a relative duration such as `7d`). Without `--day`, `--since`,
   and `--until`, the latest 28-day report is used.
@@ -962,6 +1109,10 @@ gh copilot-attendant metrics report --org my-org
 gh copilot-attendant metrics report --org my-org \
   --since 2025-06-01 --until 2025-06-30 --format md,html --rich \
   --output-dir ./copilot-metrics
+
+# Keep organization metrics but show enterprise-wide per-user billing
+gh copilot-attendant metrics report --org my-org --section user \
+  --include-user-billing --billing-enterprise my-enterprise
 
 # Publish the latest enterprise report to a new issue in a private repository
 gh copilot-attendant metrics report --enterprise my-enterprise \

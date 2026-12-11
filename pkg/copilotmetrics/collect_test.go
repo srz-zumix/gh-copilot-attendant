@@ -3,6 +3,8 @@ package copilotmetrics
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -21,6 +23,14 @@ type fakeFetcher struct {
 	teams       map[string][]*github.CopilotUserTeamsDailyMetrics
 	errDay      string
 	calls       atomic.Int32
+	accountType func(context.Context, int64) (string, error)
+}
+
+func (f *fakeFetcher) AccountTypeByID(ctx context.Context, id int64) (string, error) {
+	if f.accountType != nil {
+		return f.accountType(ctx, id)
+	}
+	return "User", nil
 }
 
 func (f *fakeFetcher) LatestMetrics(context.Context) (*gh.CopilotLatestMetrics, error) {
@@ -106,6 +116,125 @@ func TestCollectLatest(t *testing.T) {
 	assert.Len(t, ds.Warnings, 3)
 }
 
+func TestCollectExcludesConfirmedOrganizationsOnlyFromUserReport(t *testing.T) {
+	const first = "2031-04-01"
+	const last = "2031-04-02"
+	for _, latest := range []bool{false, true} {
+		name := "daily"
+		if latest {
+			name = "latest"
+		}
+		t.Run(name, func(t *testing.T) {
+			calls := map[int64]int{}
+			f := &fakeFetcher{
+				latest: &gh.CopilotLatestMetrics{Window: gh.CopilotMetricsWindow{StartDay: first, EndDay: last}},
+				latestUsers: &gh.CopilotLatestUserMetrics{
+					Window: gh.CopilotMetricsWindow{StartDay: first, EndDay: last},
+				},
+				users: map[string][]*github.CopilotUserDailyMetrics{},
+				teams: map[string][]*github.CopilotUserTeamsDailyMetrics{
+					first: {{Day: first, UserID: 101, TeamID: 91, Slug: "fixture-team"}},
+					last:  nil,
+				},
+				accountType: func(_ context.Context, id int64) (string, error) {
+					calls[id]++
+					switch id {
+					case 101:
+						return "Organization", nil
+					case 102:
+						return "User", nil
+					case 103:
+						return "Bot", nil
+					default:
+						return "", &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "fixture account inaccessible"}
+					}
+				},
+			}
+			for _, day := range []string{first, last} {
+				f.users[day] = []*github.CopilotUserDailyMetrics{
+					{Day: day, UserID: 101, UserLogin: "fixture-old-org-login", UserInitiatedInteractionCount: new(9)},
+					{Day: day, UserID: 102, UserLogin: "fixture-member"},
+					{Day: day, UserID: 103, UserLogin: "fixture-bot"},
+					{Day: day, UserID: 104, UserLogin: "fixture-inaccessible"},
+					{Day: day, UserLogin: "fixture-no-id"},
+				}
+				for _, r := range f.users[day] {
+					f.latestUsers.Records = append(f.latestUsers.Records, &github.CopilotUserPeriodicMetrics{
+						Day: r.Day, UserID: r.UserID, UserLogin: r.UserLogin, UserInitiatedInteractionCount: r.UserInitiatedInteractionCount,
+					})
+				}
+			}
+			var progress strings.Builder
+			selected := sections(SectionUser, SectionTeam)
+			ds, err := Collect(t.Context(), f, CollectOptions{
+				Sections: selected, Period: Period{Days: []string{first, last}, Latest: latest},
+				Concurrency: 1, Strict: true, Progress: &progress,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, map[int64]int{101: 1, 102: 1, 103: 1, 104: 1}, calls)
+			require.Len(t, ds.Users, 10, "raw records remain available for other sections")
+			assert.Len(t, ds.userReportDays(), 8)
+
+			summary := BuildSummary(ds, SummaryOptions{Sections: selected})
+			logins := make([]string, 0, len(summary.Users))
+			for _, row := range summary.Users {
+				logins = append(logins, row.Login)
+			}
+			assert.ElementsMatch(t, []string{"fixture-member", "fixture-bot", "fixture-inaccessible", "fixture-no-id"}, logins)
+			require.Len(t, summary.Teams, 1)
+			assert.EqualValues(t, 9, summary.Teams[0].UserInitiatedInteraction.Value)
+			assert.Contains(t, progress.String(), "Excluded 1 confirmed organization")
+			assert.Contains(t, progress.String(), "fixture account inaccessible")
+			assert.Contains(t, summary.Warnings, "GitHub account type could not be confirmed for 1 account(s); those rows were kept in the per-user sections")
+			assert.NotContains(t, strings.Join(summary.Warnings, " "), "fixture account inaccessible")
+		})
+	}
+}
+
+func TestCollectStopsAccountLookupsAfterRateLimit(t *testing.T) {
+	const day = "2031-04-01"
+	var calls []int64
+	f := &fakeFetcher{
+		users: map[string][]*github.CopilotUserDailyMetrics{day: {
+			{Day: day, UserID: 101, UserLogin: "fixture-org"},
+			{Day: day, UserID: 102, UserLogin: "fixture-limited"},
+			{Day: day, UserID: 103, UserLogin: "fixture-not-checked"},
+		}},
+		accountType: func(_ context.Context, id int64) (string, error) {
+			calls = append(calls, id)
+			if id == 101 {
+				return "Organization", nil
+			}
+			return "", &github.ErrorResponse{Response: &http.Response{StatusCode: http.StatusTooManyRequests}}
+		},
+	}
+	ds, err := Collect(t.Context(), f, CollectOptions{Sections: sections(SectionUser), Period: Period{Days: []string{day}}, Concurrency: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{101, 102}, calls)
+	assert.Len(t, ds.userReportDays(), 2)
+	assert.Contains(t, ds.Warnings, "GitHub account type could not be confirmed for 2 account(s); those rows were kept in the per-user sections")
+}
+
+func TestCollectPropagatesCancellationDuringAccountLookup(t *testing.T) {
+	const day = "2031-04-01"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	f := &fakeFetcher{
+		users: map[string][]*github.CopilotUserDailyMetrics{day: {
+			{Day: day, UserID: 101}, {Day: day, UserID: 102},
+		}},
+		accountType: func(ctx context.Context, _ int64) (string, error) {
+			calls++
+			cancel()
+			return "", ctx.Err()
+		},
+	}
+	_, err := Collect(ctx, f, CollectOptions{Sections: sections(SectionUser), Period: Period{Days: []string{day}}, Concurrency: 1})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, calls)
+}
+
 func TestCollectLatestWindowMismatch(t *testing.T) {
 	f := &fakeFetcher{
 		latest: &gh.CopilotLatestMetrics{
@@ -180,6 +309,10 @@ func TestCollectDailyError(t *testing.T) {
 
 func TestCollectUsersAndTeamsOnly(t *testing.T) {
 	f := &fakeFetcher{
+		accountType: func(context.Context, int64) (string, error) {
+			t.Error("team-only reports must not look up account types")
+			return "Organization", nil
+		},
 		users: map[string][]*github.CopilotUserDailyMetrics{
 			"2030-01-01": {{UserID: 1, UserLogin: "user-a", Day: "2030-01-01"}},
 		},
@@ -197,6 +330,10 @@ func TestCollectUsersAndTeamsOnly(t *testing.T) {
 
 func TestCollectIDEUsersWithoutUserSection(t *testing.T) {
 	f := &fakeFetcher{
+		accountType: func(context.Context, int64) (string, error) {
+			t.Error("IDE-only user metrics must not look up account types")
+			return "Organization", nil
+		},
 		org: map[string][]*github.CopilotDailyMetrics{
 			"2030-01-01": {orgDay("2030-01-01", 2, 4)},
 		},

@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,8 @@ const (
 	copilotMetricsModelLanguageTitle  = "Model usage per language (code-generation activities)"
 	copilotMetricsUnreportedDimension = "(not reported)"
 )
+
+const copilotMetricsUserBillingSectionID copilotmetrics.Section = "user-billing"
 
 func formatCopilotMetricsInt(v int64) string {
 	s := strconv.FormatInt(v, 10)
@@ -72,6 +75,110 @@ func formatCopilotMetricsKPI(k copilotmetrics.KPI) string {
 
 func copilotMetricsPeriodText(s *copilotmetrics.Summary) string {
 	return fmt.Sprintf("%s .. %s (%d day(s), %s)", s.StartDay, s.EndDay, s.Days, s.PeriodLabel)
+}
+
+func copilotMetricsBillingPeriodText(start, end string, toDate bool) string {
+	text := fmt.Sprintf("%s through %s", start, end)
+	if toDate {
+		text += " (month to date)"
+	}
+	return text
+}
+
+func copilotMetricsUserBillingDescription(s *copilotmetrics.Summary) string {
+	periods := copilotMetricsBillingPeriodText(s.BillingPeriodStart, s.BillingPeriodEnd, s.BillingPeriodToDate)
+	if month := s.BillingEndMonth; month != nil {
+		periods += " and for " + copilotMetricsBillingPeriodText(month.Start, month.End, month.ToDate)
+	}
+	description := fmt.Sprintf("AI credit amounts for %s, in USD. Gross is before discounts; net is after discounts. Usage %% compares each month's gross amount with the current budget; it is not GitHub's AI credit usage meter. Budgets are not historical limits or included allowances. A budget may be alert-only; n/a does not mean unlimited.",
+		periods)
+	if month := s.BillingEndMonth; month != nil && (s.BillingPeriodToDate || month.ToDate) {
+		description += " An asterisk marks a month-to-date column."
+	}
+	if s.BillingEnterprise != "" {
+		description += fmt.Sprintf(" Charges are enterprise-wide (%s) and can include usage from other organizations. Budgets are from the same enterprise.", s.BillingEnterprise)
+	}
+	if slices.ContainsFunc(s.UserBillings, func(row copilotmetrics.UserBillingRow) bool { return row.BudgetSKUUnknown }) {
+		description += " An effective budget marked SKU unknown could not be verified as an AI credit budget. Percentages based on it are marked as estimates."
+	}
+	return description
+}
+
+func copilotMetricsBillingMonthLabel(start string, toDate bool) string {
+	label := start
+	if len(label) >= len("2006-01") {
+		label = label[:len("2006-01")]
+	}
+	if toDate {
+		label += "*"
+	}
+	return label
+}
+
+type copilotMetricsBillingColumn struct {
+	label   string
+	month   string
+	numeric bool
+}
+
+func copilotMetricsUserBillingTable(s *copilotmetrics.Summary) ([]copilotMetricsBillingColumn, [][]string) {
+	columns := []copilotMetricsBillingColumn{{label: "#", numeric: true}, {label: "User"}}
+	addMonth := func(month string) {
+		columns = append(columns,
+			copilotMetricsBillingColumn{label: "Gross", month: month, numeric: true},
+			copilotMetricsBillingColumn{label: "Net", month: month, numeric: true},
+			copilotMetricsBillingColumn{label: "Usage %", month: month, numeric: true})
+	}
+	firstPeriod := ""
+	if s.BillingEndMonth != nil {
+		firstPeriod = copilotMetricsBillingMonthLabel(s.BillingPeriodStart, s.BillingPeriodToDate)
+	}
+	addMonth(firstPeriod)
+	if month := s.BillingEndMonth; month != nil {
+		addMonth(copilotMetricsBillingMonthLabel(month.Start, month.ToDate))
+	}
+	columns = append(columns, copilotMetricsBillingColumn{label: "Budget", numeric: true}, copilotMetricsBillingColumn{label: "Status"})
+	formatAmount := func(amount *float64) string {
+		if amount == nil {
+			return copilotMetricsNA
+		}
+		return fmt.Sprintf("$%.2f", *amount)
+	}
+	rows := make([][]string, 0, len(s.UserBillings))
+	for i, row := range s.UserBillings {
+		cells := []string{
+			strconv.Itoa(i + 1), row.Login, formatAmount(row.GrossBillingAmount), formatAmount(row.BillingAmount),
+			formatCopilotMetricsUserBudgetUsage(row.GrossBillingAmount, row),
+		}
+		if s.BillingEndMonth != nil {
+			cells = append(cells, formatAmount(row.EndMonthGrossBillingAmount), formatAmount(row.EndMonthBillingAmount),
+				formatCopilotMetricsUserBudgetUsage(row.EndMonthGrossBillingAmount, row))
+		}
+		rows = append(rows, append(cells, formatCopilotMetricsUserBudget(row), row.FetchStatus))
+	}
+	return columns, rows
+}
+
+func formatCopilotMetricsUserBudgetUsage(gross *float64, row copilotmetrics.UserBillingRow) string {
+	if gross == nil || row.SpendingLimitUSD == nil || *row.SpendingLimitUSD <= 0 {
+		return copilotMetricsNA
+	}
+	usage := formatCopilotMetricsRate(*gross / *row.SpendingLimitUSD, true)
+	if row.BudgetSKUUnknown {
+		usage += " (estimate)"
+	}
+	return usage
+}
+
+func formatCopilotMetricsUserBudget(row copilotmetrics.UserBillingRow) string {
+	if row.SpendingLimitUSD == nil {
+		return copilotMetricsNA
+	}
+	amount := fmt.Sprintf("$%.2f", *row.SpendingLimitUSD)
+	if row.BudgetSKUUnknown {
+		amount += " (effective; SKU unknown)"
+	}
+	return amount
 }
 
 func copilotMetricsGeneratedText(s *copilotmetrics.Summary) string {
