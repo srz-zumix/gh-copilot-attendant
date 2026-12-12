@@ -224,7 +224,7 @@ func userBillingMonths(startDay, endDay string, now time.Time) ([]userBillingMon
 		}
 		month := userBillingMonth{start: start, end: start.AddDate(0, 1, -1)}
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-		if !today.Before(start) && today.Before(month.end) {
+		if !today.Before(start) && !today.After(month.end) {
 			month.end, month.toDate = today, true
 		}
 		months = append(months, month)

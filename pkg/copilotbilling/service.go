@@ -3,6 +3,7 @@ package copilotbilling
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cli/go-gh/v2/pkg/repository"
@@ -129,7 +130,9 @@ func (s *Service) EnterpriseEffectiveBudget(ctx context.Context, target Target, 
 	if err != nil {
 		return nil, err
 	}
-	page, err := gh.ListEnterpriseBillingBudgets(ctx, client, target.Repository, &gh.BillingBudgetOptions{Page: 1, User: login})
+	apiOpts := &gh.BillingBudgetOptions{User: login}
+	apiOpts.Page = 1
+	page, err := gh.ListEnterpriseBillingBudgets(ctx, client, target.Repository, apiOpts)
 	if err != nil {
 		return nil, fmt.Errorf("get effective user budget of %s: %w", target, err)
 	}
@@ -178,6 +181,11 @@ func FilterBudgetsBySKU(budgets *gh.BillingBudgets, sku string) *gh.BillingBudge
 		if b != nil && strings.EqualFold(b.GetBudgetProductSKU(), sku) {
 			filtered.Budgets = append(filtered.Budgets, b)
 		}
+	}
+	if filtered.EffectiveBudget != nil && !slices.ContainsFunc(filtered.Budgets, func(b *gh.BillingBudget) bool {
+		return b.GetID() == filtered.EffectiveBudget.ID
+	}) {
+		filtered.EffectiveBudget = nil
 	}
 	count := len(filtered.Budgets)
 	filtered.TotalCount = &count
