@@ -195,7 +195,7 @@ to usage in UsageAgentModes.`,
 				return fmt.Errorf("collect session stats: %w", err)
 			}
 
-			r := render.NewRenderer(exporter)
+			r := render.NewRenderer(render.RendererOptions{Exporter: exporter})
 			if err := localrender.RenderCopilotSessionStats(r, stats); err != nil {
 				return fmt.Errorf("render session stats: %w", err)
 			}

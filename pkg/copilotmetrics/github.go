@@ -2,6 +2,9 @@ package copilotmetrics
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 
 	"github.com/cli/go-gh/v2/pkg/repository"
 	"github.com/google/go-github/v93/github"
@@ -41,6 +44,40 @@ func (f *GitHubFetcher) DailyRepositoryMetrics(ctx context.Context, day string) 
 
 func (f *GitHubFetcher) DailyUserTeamsMetrics(ctx context.Context, day string) ([]*github.CopilotUserTeamsDailyMetrics, bool, error) {
 	return gh.GetCopilotDailyUserTeamsMetrics(ctx, f.client, f.source, day)
+}
+
+// AccountTypeByID resolves a metrics account on the same host as the report.
+func (f *GitHubFetcher) AccountTypeByID(ctx context.Context, id int64) (string, error) {
+	account, err := gh.FindUserByID(ctx, f.client, id)
+	if err != nil {
+		return "", err
+	}
+	if account == nil || account.GetID() != id || account.GetType() == "" {
+		return "", fmt.Errorf("GitHub account response did not identify the requested account type")
+	}
+	return account.GetType(), nil
+}
+
+func githubRequestStatus(err error) string {
+	if _, ok := errors.AsType[*github.RateLimitError](err); ok {
+		return "rate_limited"
+	}
+	if _, ok := errors.AsType[*github.AbuseRateLimitError](err); ok {
+		return "rate_limited"
+	}
+	if apiErr, ok := errors.AsType[*github.ErrorResponse](err); ok && apiErr.Response != nil {
+		switch apiErr.Response.StatusCode {
+		case http.StatusBadRequest:
+			return "bad_request"
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "forbidden"
+		case http.StatusNotFound:
+			return "not_found"
+		case http.StatusTooManyRequests:
+			return "rate_limited"
+		}
+	}
+	return "error"
 }
 
 // GitHubIssuePublisher publishes reports to issues of a repository through the GitHub REST API.

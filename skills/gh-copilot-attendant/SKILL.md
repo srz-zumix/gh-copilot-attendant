@@ -1,7 +1,7 @@
 ---
 name: gh-copilot-attendant
-description: Use gh-copilot-attendant to inspect Copilot activity, generate usage reports, manage its dashboard, or view and update Copilot code review policies and organization runners, or configure a Copilot CLI permission hook.
-allowed-tools: Bash(git status:*), Bash(git branch --show-current:*), Bash(gh copilot-attendant skills:*), Bash(gh copilot-attendant copilot extension:*), Bash(gh copilot-attendant copilot settings policy view:*), Bash(gh copilot-attendant copilot settings policy set:*), Bash(gh copilot-attendant copilot settings runner view:*), Bash(gh copilot-attendant copilot settings runner set:*), Bash(gh copilot-attendant hook install:*), Bash(gh copilot-attendant hook status:*), Bash(gh copilot-attendant hook permission-request:*), Bash(gh copilot-attendant hook pre-tool-use:*), Bash(gh copilot-attendant metrics report:*), Bash(gh copilot-attendant session stats:*), Bash(gh copilot-attendant vscode stats:*)
+description: Use gh-copilot-attendant to inspect Copilot activity and AI credit usage and budgets, generate usage reports, manage its dashboard, or view and update Copilot code review policies and organization runners, or configure a Copilot CLI permission hook.
+allowed-tools: Bash(git status:*), Bash(git branch --show-current:*), Bash(gh copilot-attendant skills:*), Bash(gh copilot-attendant billing ai-credit:*), Bash(gh copilot-attendant billing budget:*), Bash(gh copilot-attendant copilot extension:*), Bash(gh copilot-attendant copilot settings policy view:*), Bash(gh copilot-attendant copilot settings policy set:*), Bash(gh copilot-attendant copilot settings runner view:*), Bash(gh copilot-attendant copilot settings runner set:*), Bash(gh copilot-attendant hook install:*), Bash(gh copilot-attendant hook status:*), Bash(gh copilot-attendant hook permission-request:*), Bash(gh copilot-attendant hook pre-tool-use:*), Bash(gh copilot-attendant metrics report:*), Bash(gh copilot-attendant session stats:*), Bash(gh copilot-attendant vscode stats:*)
 ---
 
 # gh-copilot-attendant
@@ -14,6 +14,27 @@ The [README](../../README.md) provides the overview and quick start; the
 accounting semantics.
 
 ## Commands
+
+### billing ai-credit / budget
+
+`billing ai-credit` shows AI credit usage of an organization (`--org`),
+enterprise (`--enterprise`), or personal account (`--user`); without a
+target flag, the current repository owner is used as the organization, then
+retried as a user on 404 (user usage needs the token's `user` scope). It
+covers the current month by default, or `--year`, `--month`, and `--day`.
+Narrow it with `--model`, `--product`, and `--filter-user`; `--organization`
+and `--cost-center` require `--enterprise`. `--filter-user` and
+`--organization` cannot be combined. `--group-by model|product|sku` groups
+usage lines and sorts groups by net amount. The table's `GROSS %` column
+shows each row's gross amount as a share of the total gross amount after
+filters; it is `n/a` when that total is not positive.
+`billing budget` lists every configured organization or enterprise budget with
+its consumed and remaining amounts; use `--sku ai_credits` for AI credit
+budgets. Amounts are in USD (1 AI credit = $0.01). Budgets are spending limits,
+not the included allowance; no API reports the included allowance or its
+remaining amount. Both commands are read-only and accept `--format json`,
+`--jq`, and `--template`. See the
+[usage guide](../../docs/usage.md#billing-ai-credit).
 
 ### copilot extension install / update / uninstall / list / status
 
@@ -203,7 +224,29 @@ JavaScript enabled, printing temporarily expands all sections and tables, then
 restores their screen state. `--rich` adds KPI cards and breakdown charts to
 HTML and requires `--format html`.
 The per-user section, including login names, is included only with
-`--section user` or `--section all`, in either mode. Model usage per chat
+`--section user` or `--section all`, in either mode. The per-user tables and
+charts omit accounts GitHub confirms are organizations by ID, including in
+billing. Unverified accounts are kept; other sections are not filtered.
+`--include-user-billing` adds gross (before discounts) and net (after discounts)
+AI credit amounts in USD for the calendar month of the first report day, plus
+current per-user budgets in USD. When the last report day is in a different
+month, both amounts are shown for that month too; an asterisk marks a
+month-to-date column. For Enterprise billing,
+users without a visible individual AI credit budget get an effective budget
+lookup, which can return an inherited limit. The table marks effective amounts
+whose product cannot be verified as `SKU unknown`. For each displayed month,
+budget usage compares gross USD with the current budget, not the Web usage
+meter. Percentages with an unknown budget SKU are marked `estimate`. Missing
+gross amounts and missing or nonpositive budgets yield `n/a`.
+A reported zero is `$0.00`; empty usage is `no_usage`. Billing API failures
+warn on stderr without discarding data from the other billing endpoint.
+For an enterprise-owned organization, add `--billing-enterprise <slug>` to
+`--org` and `--include-user-billing` with `--section user` or `--section all`.
+It uses the same host and keeps the metrics and user list organization-scoped.
+Charges and budgets are from the enterprise, and charges can include usage
+from other organizations. Use the slug, not a URL or ID. Enterprise billing
+access is required.
+Model usage per chat
 mode and Model usage per language detail tables are present in Markdown and
 HTML without requiring `--rich`. They list every reported model/chat-mode or
 language/model pair regardless of `--top`; counts sum available values, and

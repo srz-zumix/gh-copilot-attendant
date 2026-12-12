@@ -46,7 +46,7 @@ func (w *errorTrackingWriter) Write(p []byte) (int, error) {
 
 // NewOutputRenderer routes renderer output to the command's streams.
 func NewOutputRenderer(exporter cmdutil.Exporter, out, errOut io.Writer) *sharedrender.Renderer {
-	r := sharedrender.NewRenderer(exporter)
+	r := sharedrender.NewRenderer(sharedrender.RendererOptions{Exporter: exporter})
 	if file, ok := out.(*os.File); ok {
 		r.IO.Out = file
 		if file != os.Stdout {

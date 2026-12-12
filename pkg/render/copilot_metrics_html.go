@@ -382,7 +382,9 @@ func copilotMetricsTrendChart(trend []copilotmetrics.TrendPoint, title, kind str
 
 type copilotMetricsHTMLTable struct {
 	Headers      []string
+	HeaderMonths []string
 	Rows         [][]string
+	Numeric      []bool
 	NumericClass []string
 	RowColors    []copilotMetricsHTMLRowColors
 }
@@ -632,6 +634,21 @@ func copilotMetricsHTMLSections(s *copilotmetrics.Summary, rich bool) []copilotM
 			section.RichPanels = append(section.RichPanels, copilotMetricsUserPanels(users)...)
 		}
 		sections = append(sections, section)
+		if id == copilotmetrics.SectionUser && len(s.UserBillings) > 0 {
+			columns, rows := copilotMetricsUserBillingTable(s)
+			table := copilotMetricsHTMLTable{Rows: rows}
+			for _, column := range columns {
+				table.Headers = append(table.Headers, column.label)
+				table.HeaderMonths = append(table.HeaderMonths, column.month)
+				table.Numeric = append(table.Numeric, column.numeric)
+			}
+			sections = append(sections, copilotMetricsHTMLSection{
+				ID:          copilotMetricsUserBillingSectionID,
+				Title:       "By user (billing)",
+				Description: copilotMetricsUserBillingDescription(s),
+				Table:       table,
+			})
+		}
 	}
 	return sections
 }
@@ -1572,7 +1589,7 @@ func copilotMetricsHTMLRichBarPanel(title string, values []copilotmetrics.RichVa
 
 var copilotMetricsHTMLTemplate = template.Must(template.New("report").Parse(`{{define "chartFallbacks"}}{{range .Fallbacks}}{{if .SVG}}<span class="chart-tooltip-anchor" data-tooltip-anchor="{{.Target}}" aria-hidden="true"></span>{{end}}<div class="chart-tooltip-fallback" data-tooltip-target="{{.Target}}" aria-hidden="true" tabindex="-1">{{.Text}}</div>{{end}}
 <details class="chart-values"><summary>Chart values</summary><ul>{{range .Tooltips}}<li>{{.Text}}</li>{{end}}</ul></details>{{end}}{{define "metricsTable"}}<div class="table-wrap"><table>
-<thead><tr>{{$classes := .NumericClass}}{{range $i, $h := .Headers}}<th scope="col" class="{{index $classes $i}}" aria-sort="none"><button class="sort-button" type="button">{{$h}}</button></th>{{end}}</tr></thead>
+<thead><tr>{{$classes := .NumericClass}}{{$months := .HeaderMonths}}{{range $i, $h := .Headers}}<th scope="col" class="{{index $classes $i}}" aria-sort="none"><button class="sort-button" type="button">{{$h}}{{if $months}}{{with index $months $i}} <span class="billing-month">{{.}}</span>{{end}}{{end}}</button></th>{{end}}</tr></thead>
 <tbody>
 {{- range $rowIndex, $row := .Rows}}
 <tr>{{range $i, $c := $row}}<td class="{{index $classes $i}}">{{if $.RowColors}}{{$colors := index $.RowColors $rowIndex}}{{if and (eq $i 0) $colors.Group}}<span class="dimension-key" style="background-color:{{$colors.Group}}" aria-hidden="true"></span>{{end}}{{if and (eq $i 1) $colors.Series}}<span class="dimension-key" style="background-color:{{$colors.Series}}" aria-hidden="true"></span>{{end}}{{end}}{{$c}}</td>{{end}}</tr>
@@ -1605,6 +1622,9 @@ h3 { font-size: var(--text-body); font-weight: 600; margin: 1.5em 0 .25em; }
 table { border-collapse: collapse; margin: .5em 0; font-size: var(--text-detail); }
 th, td { border: 1px solid var(--border); padding: 4px 10px; white-space: nowrap; }
 th { background: var(--bg-alt); text-align: left; }
+#user-billing th, #user-billing td { padding-inline: 8px; }
+#user-billing th { white-space: normal; }
+.billing-month { white-space: nowrap; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .heatmap { background-color: rgba(9, 105, 218, var(--heat-alpha, 0)); }
 .dimension-key { display: inline-block; width: .8em; height: .8em; margin-right: .4em; border: 1px solid var(--border); border-radius: 2px; vertical-align: middle; }
@@ -2066,7 +2086,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
         printDetails = null;
     });
     const parseNumber = (text) => {
-        const value = text.trim().replace(/,/g, "").replace(/%$/, "");
+        const value = text.trim().replace(/\s*\([^()]*\)$/, "").replace(/,/g, "").replace(/%$/, "").replace(/^\$/, "");
         if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return null;
         const number = Number(value);
         return Number.isFinite(number) ? number : null;
@@ -2154,7 +2174,11 @@ func RenderCopilotMetricsHTMLWithOptions(s *copilotmetrics.Summary, opts Copilot
 	for _, hs := range copilotMetricsHTMLSections(s, opts.Rich) {
 		for i := range hs.Table.Headers {
 			class := ""
-			if copilotMetricsHTMLNumericColumn(hs.ID, i) {
+			numeric := copilotMetricsHTMLNumericColumn(hs.ID, i)
+			if hs.Table.Numeric != nil {
+				numeric = hs.Table.Numeric[i]
+			}
+			if numeric {
 				class = "num"
 				if copilotMetricsHTMLHeatmapColumn(hs.ID, i) {
 					class += " heatmap"
@@ -2194,7 +2218,7 @@ func copilotMetricsHTMLHeatmapColumn(section copilotmetrics.Section, column int)
 	if section == copilotmetrics.SectionKPI && column == 1 {
 		return false
 	}
-	return section != copilotmetrics.SectionUser || column != 0
+	return section != copilotmetrics.SectionUser && section != copilotMetricsUserBillingSectionID || column != 0
 }
 
 func copilotMetricsHTMLNumericColumn(section copilotmetrics.Section, column int) bool {

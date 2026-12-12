@@ -5,7 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cli/go-gh/v2/pkg/repository"
 	"github.com/spf13/cobra"
+	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotbilling"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotmetrics"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/render"
 	"github.com/srz-zumix/go-gh-extension/pkg/gh"
@@ -32,6 +34,8 @@ func NewReportCmd() *cobra.Command {
 	var labels []string
 	var allowPublic bool
 	var pages bool
+	var includeUserBilling bool
+	var billingEnterprise string
 
 	cmd := &cobra.Command{
 		Use:   "report",
@@ -48,7 +52,19 @@ duration like 7d). --until defaults to and is capped at yesterday.
 
 --section selects the parts of the report: kpi, trend, feature, language, model, ide,
 repository, team, and user, or all. The per-user ranking (user) is opt-in; every other
-section is included by default. Active-user metrics are never summed across days, counters
+section is included by default. Per-user tables and charts omit accounts GitHub confirms
+are organizations; accounts with unknown types are kept. --include-user-billing adds gross
+and net AI credit charges in USD for the calendar month containing the first report day
+and, when different, the month containing the last report day (month to date while it is in
+progress), plus current per-user budgets. Budget usage compares each month's gross amount
+with the current budget. For enterprise billing, users without an individual AI credit
+budget get an effective budget lookup. If the product cannot be confirmed, the budget is
+marked SKU unknown and its percentages are marked as estimates. With --org,
+--billing-enterprise selects the owning enterprise by slug on the same host.
+Charges and budgets come from that enterprise, and charges can include
+usage from other organizations. The usage metrics and list of users remain
+organization-scoped. Billing API failures are reported on stderr.
+Active-user metrics are never summed across days, counters
 are summed, and rates are derived from the summed values. Values missing from the reports
 are shown as n/a. Days without a report are listed in the summary; --strict fails instead.
 --top limits ranked tables (0 keeps every row).
@@ -123,6 +139,14 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 				return fmt.Errorf("parse metrics source %q: %w", owner, err)
 			}
 			source := gh.CopilotMetricsSource{Owner: sourceOwner, Enterprise: enterprise != ""}
+			var billingOverride *string
+			if cmd.Flags().Changed("billing-enterprise") {
+				billingOverride = &billingEnterprise
+			}
+			billingSource, err := copilotmetrics.ResolveUserBillingSource(source, sectionSet, includeUserBilling, billingOverride)
+			if err != nil {
+				return fmt.Errorf("validate billing options: %w", err)
+			}
 			sourceClient, err := gh.NewGitHubClientWithRepo(sourceOwner)
 			if err != nil {
 				return fmt.Errorf("create GitHub client for %s: %w", source, err)
@@ -169,12 +193,23 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 			if err != nil {
 				return fmt.Errorf("collect usage metrics of %s: %w", source, err)
 			}
+
+			if billingSource != nil {
+				billing := copilotbilling.NewService(func(repository.Repository) (*gh.GitHubClient, error) {
+					return sourceClient, nil
+				})
+				if err := copilotmetrics.CollectUserBillings(ctx, dataset, billing, *billingSource, stderr); err != nil {
+					return fmt.Errorf("collect user billing information for %s: %w", source, err)
+				}
+			}
+
 			summary := copilotmetrics.BuildSummary(dataset, copilotmetrics.SummaryOptions{
 				Source:             source.String(),
 				Sections:           sectionSet,
 				Top:                top,
 				GeneratedAt:        time.Now(),
 				IncludeRichMetrics: rich,
+				IncludeUserBilling: billingSource != nil,
 			})
 			reports := map[copilotmetrics.Format]string{}
 			var artifacts []copilotmetrics.Artifact
@@ -253,10 +288,12 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 
 	f := cmd.Flags()
 	f.BoolVar(&allowPublic, "allow-public", false, "allow publishing to a public repository")
+	f.StringVar(&billingEnterprise, "billing-enterprise", "", "owning enterprise slug for enterprise-wide per-user billing; requires --org, --include-user-billing, and --section user or all")
 	f.BoolVar(&createIssue, "create-issue", false, "create an issue and attach the rendered reports as issue artifacts")
 	f.StringVar(&day, "day", "", "report a single day (YYYY-MM-DD) from its 1-day report")
 	f.StringVar(&enterprise, "enterprise", "", "enterprise to report on, as [HOST/]ENTERPRISE")
 	f.StringSliceVar(&formats, "format", nil, "output format: md or html (default md); may be repeated or comma separated")
+	f.BoolVar(&includeUserBilling, "include-user-billing", false, "fetch per-user AI credit charges and budgets with --section user or --section all")
 	f.IntVar(&issue, "issue", 0, "attach the rendered reports as artifacts to this existing issue number")
 	f.StringSliceVar(&labels, "label", nil, "label to add to the created issue; may be repeated; requires --create-issue")
 	f.StringVar(&org, "org", "", "organization to report on, as [HOST/]ORG")
@@ -272,6 +309,7 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 	f.StringVar(&until, "until", "", "last day of the range (defaults to and is capped at yesterday); requires --since")
 	cmd.MarkFlagsMutuallyExclusive("org", "enterprise")
 	cmd.MarkFlagsOneRequired("org", "enterprise")
+	cmd.MarkFlagsMutuallyExclusive("billing-enterprise", "enterprise")
 	cmd.MarkFlagsMutuallyExclusive("create-issue", "issue")
 	cmd.MarkFlagsMutuallyExclusive("pages", "create-issue")
 	cmd.MarkFlagsMutuallyExclusive("pages", "issue")

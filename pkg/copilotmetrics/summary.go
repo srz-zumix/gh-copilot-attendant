@@ -192,6 +192,31 @@ type UserRow struct {
 	Acceptance RatioCounts
 }
 
+// UserBillingRow represents per-user billing information for a specific period.
+type UserBillingRow struct {
+	Login              string
+	BillingAmount      *float64 // net in USD; nil if unavailable
+	BillingAmountUSD   string   // formatted display
+	GrossBillingAmount *float64 // before discounts in USD; nil if unavailable
+	SpendingLimitUSD   *float64 // per-user budget limit if set; nil if no budget
+	BudgetSKUUnknown   bool     // effective budget was returned without a verified product
+	FetchStatus        string   // "success", "not_found", "error", or error message
+	BillingPeriodStart string   // YYYY-MM-01
+	BillingPeriodEnd   string   // YYYY-MM-NN
+	// End-month amounts correspond to Summary.BillingEndMonth.
+	EndMonthBillingAmount      *float64
+	EndMonthGrossBillingAmount *float64
+	RetrievedAt                time.Time
+	EnforcementEnabled         bool // whether "stop usage when limit reached" is enabled
+}
+
+// BillingMonth describes an additional billed calendar month.
+type BillingMonth struct {
+	Start  string // YYYY-MM-01
+	End    string // last day of the month, or the retrieval day while the month is in progress
+	ToDate bool
+}
+
 // PartialNote describes a section with missing daily reports.
 type PartialNote struct {
 	Family      Family
@@ -201,14 +226,21 @@ type PartialNote struct {
 
 // Summary is the aggregated, render-ready usage metrics report.
 type Summary struct {
-	Source      string
-	PeriodLabel string
-	StartDay    string
-	EndDay      string
-	Days        int
-	GeneratedAt time.Time
-	Sections    SectionSet
-	Top         int
+	Source             string
+	PeriodLabel        string
+	StartDay           string
+	EndDay             string
+	Days               int
+	BillingEnterprise  string
+	BillingPeriodStart string // YYYY-MM-01, only set if IncludeUserBilling
+	BillingPeriodEnd   string // YYYY-MM-NN, only set if IncludeUserBilling
+	// BillingPeriodToDate marks a billing month still in progress at retrieval.
+	BillingPeriodToDate bool
+	// BillingEndMonth is the month containing EndDay when it differs from the first billing month.
+	BillingEndMonth *BillingMonth
+	GeneratedAt     time.Time
+	Sections        SectionSet
+	Top             int
 
 	KPIs                          []KPI
 	Trend                         []TrendPoint
@@ -225,6 +257,7 @@ type Summary struct {
 	AllTeams                      []TeamRow
 	Users                         []UserRow
 	AllUsers                      []UserRow
+	UserBillings                  []UserBillingRow
 	Rich                          *RichMetrics
 
 	// Omitted is the number of rows dropped by Top per section.
@@ -240,6 +273,7 @@ type SummaryOptions struct {
 	Top                int
 	GeneratedAt        time.Time
 	IncludeRichMetrics bool
+	IncludeUserBilling bool
 }
 
 // BuildSummary aggregates a dataset. Active-user metrics are snapshots and never summed:
@@ -292,9 +326,22 @@ func BuildSummary(ds *Dataset, opts SummaryOptions) *Summary {
 		s.Teams = limit(s, SectionTeam, rows)
 	}
 	if sections.Has(SectionUser) {
-		rows := buildUsers(ds.Users)
+		rows := buildUsers(ds.userReportDays())
 		s.AllUsers = rows
 		s.Users = limit(s, SectionUser, rows)
+		if opts.IncludeUserBilling && len(ds.UserBillings) > 0 {
+			s.BillingEnterprise = ds.BillingEnterprise
+			s.BillingPeriodStart = ds.UserBillings[0].PeriodStart
+			s.BillingPeriodEnd = ds.UserBillings[0].PeriodEnd
+			s.BillingPeriodToDate = ds.UserBillings[0].PeriodToDate
+			if month := ds.UserBillings[0].EndMonth; month != nil {
+				s.BillingEndMonth = &BillingMonth{Start: month.PeriodStart, End: month.PeriodEnd, ToDate: month.ToDate}
+			}
+			s.UserBillings = buildUserBillings(ds.UserBillings)
+			if s.Top > 0 && len(s.UserBillings) > s.Top {
+				s.UserBillings = s.UserBillings[:s.Top]
+			}
+		}
 	}
 	if sections.Has(SectionModel) || opts.IncludeRichMetrics {
 		s.ModelRequestsByFeature = buildModelRequestsByFeature(ds.OrgDays)
@@ -784,4 +831,46 @@ func buildUsers(users []UserDay) []UserRow {
 	}
 	sortByActivity(out, func(r UserRow) ActivityTotals { return r.ActivityTotals }, func(r UserRow) string { return r.Login })
 	return out
+}
+
+func buildUserBillings(billings []UserBillingInfo) []UserBillingRow {
+	rows := make([]UserBillingRow, len(billings))
+	for i, b := range billings {
+		row := UserBillingRow{
+			Login:              b.Login,
+			BillingAmount:      b.Amount,
+			GrossBillingAmount: b.GrossAmount,
+			SpendingLimitUSD:   b.SpendingLimit,
+			BudgetSKUUnknown:   b.BudgetSKUUnknown,
+			FetchStatus:        b.Status,
+			BillingPeriodStart: b.PeriodStart,
+			BillingPeriodEnd:   b.PeriodEnd,
+			RetrievedAt:        b.RetrievedAt,
+			EnforcementEnabled: b.EnforcementEnabled,
+		}
+		if b.Amount != nil {
+			row.BillingAmountUSD = fmt.Sprintf("$%.2f", *b.Amount)
+		}
+		if b.EndMonth != nil {
+			row.EndMonthBillingAmount = b.EndMonth.Amount
+			row.EndMonthGrossBillingAmount = b.EndMonth.GrossAmount
+		}
+		rows[i] = row
+	}
+	// Sort by billing amount descending, then by login
+	sort.Slice(rows, func(i, j int) bool {
+		ai := rows[i].BillingAmount
+		aj := rows[j].BillingAmount
+		if ai != nil && aj != nil {
+			if *ai != *aj {
+				return *ai > *aj
+			}
+		} else if ai != nil {
+			return true
+		} else if aj != nil {
+			return false
+		}
+		return rows[i].Login < rows[j].Login
+	})
+	return rows
 }

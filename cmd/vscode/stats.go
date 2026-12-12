@@ -119,7 +119,7 @@ Only the stable, non-Insiders VS Code installation on macOS is supported.`,
 				return fmt.Errorf("collect vscode stats: %w", err)
 			}
 
-			r := render.NewRenderer(exporter)
+			r := render.NewRenderer(render.RendererOptions{Exporter: exporter})
 			if err := r.RenderVSCodeStats(stats); err != nil {
 				return fmt.Errorf("render vscode stats: %w", err)
 			}

@@ -205,6 +205,24 @@ func copilotMetricsMarkdownSections(s *copilotmetrics.Summary) []copilotMetricsM
 			continue
 		}
 		sections = append(sections, section)
+		if id == copilotmetrics.SectionUser && len(s.UserBillings) > 0 {
+			columns, rows := copilotMetricsUserBillingTable(s)
+			table := copilotMetricsMarkdownTable{Rows: rows}
+			for _, column := range columns {
+				label := column.label
+				if column.month != "" {
+					label += " " + column.month
+				}
+				table.Headers = append(table.Headers, label)
+				table.Numeric = append(table.Numeric, column.numeric)
+			}
+			sections = append(sections, copilotMetricsMarkdownSection{
+				ID:          copilotMetricsUserBillingSectionID,
+				Title:       "By user (billing)",
+				Description: copilotMetricsUserBillingDescription(s),
+				Table:       table,
+			})
+		}
 	}
 	return sections
 }

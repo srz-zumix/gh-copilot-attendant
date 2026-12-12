@@ -21,6 +21,9 @@ organization runner settings.
 - **Explore visually with your agent.** Browse local usage in the Copilot app
   dashboard, click entries to filter, compare usage costs, and ask the agent to
   analyze the selected data.
+- **Track AI credit spending.** View AI credit usage of an organization,
+  enterprise, or user by model, product, or SKU, and check configured budgets
+  with their consumed and remaining amounts.
 - **Manage code review settings.** View and update organization or enterprise
   policies and organization runner configurations.
 - **Approve trusted commands everywhere.** Use a Copilot CLI permission hook to
@@ -52,6 +55,22 @@ Completion is available for bash, zsh, fish, and PowerShell. Run
 `gh copilot-attendant completion --help` for setup instructions.
 
 ## Get started
+
+### billing
+
+```sh
+gh copilot-attendant billing ai-credit --org example-org --group-by model
+gh copilot-attendant billing budget --org example-org --sku ai_credits
+```
+
+View this month's AI credit usage by model and the configured AI credit
+budgets. The `GROSS %` column shows each row's share of gross spending after
+filters. Without `--org`, the owner of the current repository is used
+(`ai-credit` falls back to the owner as a user, which needs the `user` scope).
+`ai-credit` also accepts `--enterprise` or `--user`, and `budget` also
+accepts `--enterprise`. Amounts are in USD (1 AI credit = $0.01). The API does
+not report the included AI credit allowance or its remaining amount; see the
+[usage guide](docs/usage.md#billing-ai-credit) for periods and filters.
 
 ### copilot
 
@@ -176,6 +195,25 @@ Replace `example-org` with your organization to write a rich HTML report to
 `./copilot-metrics/report.html`. By default, it uses the latest 28-day report
 and excludes the per-user ranking. Enterprise reports use `--enterprise`
 instead of `--org`.
+
+For an enterprise-owned organization, keep metrics scoped to the organization
+while reading enterprise-wide charges and budgets for users in the report:
+
+```sh
+gh copilot-attendant metrics report --org example-org --section user \
+  --include-user-billing --billing-enterprise example-enterprise
+```
+
+Charges can include usage from other organizations in the enterprise. The table
+shows amounts before and after discounts in USD for the month of the first
+report day and, when different, the month of the last report day (month to date
+while in progress). Each month's budget usage is the gross amount as a
+percentage of the current budget. Use the enterprise slug from its URL. This
+requires access to the enterprise billing APIs. When an individual AI credit
+budget is unavailable, the report looks up the user's effective budget. If
+GitHub does not identify its product, the budget is labeled `SKU unknown` and
+its percentages are marked as estimates. See
+[metrics report usage](docs/usage.md#metrics-report) for details.
 
 To publish the report and maintain a history on a private or internal Pages
 site, add `--pages` and specify an existing destination repository:
