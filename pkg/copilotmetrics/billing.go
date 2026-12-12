@@ -62,14 +62,10 @@ func ResolveUserBillingSource(metrics gh.CopilotMetricsSource, sections SectionS
 // and, when different, the month containing the last report day.
 // API failures are reported to progress and do not discard data obtained from the other endpoint.
 func CollectUserBillings(ctx context.Context, ds *Dataset, service *copilotbilling.Service, source UserBillingSource, progress io.Writer) error {
-	var logins []string
-	seen := make(map[string]bool)
-	for _, user := range ds.userReportDays() {
-		key := strings.ToLower(user.Login)
-		if key != "" && !seen[key] {
-			seen[key] = true
-			logins = append(logins, user.Login)
-		}
+	logins := userBillingLogins(ds.userReportDays())
+	seen := make(map[string]bool, len(logins))
+	for _, login := range logins {
+		seen[strings.ToLower(login)] = true
 	}
 	if len(logins) == 0 {
 		return nil
@@ -276,4 +272,51 @@ func fetchUserBillingTotals(ctx context.Context, service *copilotbilling.Service
 		return new(copilotbilling.TotalUsage(report)), nil
 	}
 	return nil, nil
+}
+
+// userBillingLogins returns one login per user. Records with a positive UserID are grouped by ID
+// and use the latest nonempty reported login so renamed accounts produce a single billing row;
+// records without an ID fall back to case-insensitive login deduplication.
+func userBillingLogins(users []UserDay) []string {
+	type idLogin struct {
+		login string
+		day   string
+	}
+	byID := make(map[int64]*idLogin)
+	var order []any
+	seenLogin := make(map[string]bool)
+	for _, user := range users {
+		if user.Login == "" {
+			continue
+		}
+		if user.UserID > 0 {
+			cur, ok := byID[user.UserID]
+			if !ok {
+				byID[user.UserID] = &idLogin{login: user.Login, day: user.Day}
+				order = append(order, user.UserID)
+			} else if user.Day >= cur.day {
+				cur.login, cur.day = user.Login, user.Day
+			}
+			continue
+		}
+		key := strings.ToLower(user.Login)
+		if !seenLogin[key] {
+			seenLogin[key] = true
+			order = append(order, user.Login)
+		}
+	}
+	logins := make([]string, 0, len(order))
+	emitted := make(map[string]bool, len(order))
+	for _, entry := range order {
+		login, ok := entry.(string)
+		if !ok {
+			login = byID[entry.(int64)].login
+		}
+		key := strings.ToLower(login)
+		if !emitted[key] {
+			emitted[key] = true
+			logins = append(logins, login)
+		}
+	}
+	return logins
 }
