@@ -298,8 +298,8 @@ func TestCollectUserBillingsKeepsBudgetsWhenUsageFails(t *testing.T) {
 		Days: []string{"2032-02-28", "2032-02-29", "2032-03-01"},
 		Users: []UserDay{
 			{UserID: 101, Login: "fixture-denied"},
-			{UserID: 102, Login: "fixture-zero"},
-			{UserID: 102, Login: "FIXTURE-ZERO"},
+			{UserID: 102, Day: "2032-03-01", Login: "fixture-zero"},
+			{UserID: 102, Day: "2032-02-28", Login: "FIXTURE-ZERO"},
 			{UserID: 103, Login: "fixture-empty"},
 		},
 	}
