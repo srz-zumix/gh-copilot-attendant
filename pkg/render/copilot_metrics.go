@@ -18,6 +18,7 @@ const (
 )
 
 const copilotMetricsUserBillingSectionID copilotmetrics.Section = "user-billing"
+const copilotMetricsTeamBillingSectionID copilotmetrics.Section = "team-billing"
 
 func formatCopilotMetricsInt(v int64) string {
 	s := strconv.FormatInt(v, 10)
@@ -98,9 +99,6 @@ func copilotMetricsUserBillingDescription(s *copilotmetrics.Summary) string {
 	if s.BillingEnterprise != "" {
 		description += fmt.Sprintf(" Charges are enterprise-wide (%s) and can include usage from other organizations. Budgets are from the same enterprise.", s.BillingEnterprise)
 	}
-	if slices.ContainsFunc(s.UserBillings, func(row copilotmetrics.UserBillingRow) bool { return row.BudgetSKUUnknown }) {
-		description += " An effective budget marked SKU unknown could not be verified as an AI credit budget. Percentages based on it are marked as estimates."
-	}
 	return description
 }
 
@@ -121,7 +119,110 @@ type copilotMetricsBillingColumn struct {
 	numeric bool
 }
 
-func copilotMetricsUserBillingTable(s *copilotmetrics.Summary) ([]copilotMetricsBillingColumn, [][]string) {
+type copilotMetricsBillingNote int
+
+const (
+	billingNotePartial copilotMetricsBillingNote = iota + 1
+	billingNoteUnknownSKU
+	billingNoteEstimate
+)
+
+func (n copilotMetricsBillingNote) Label() string {
+	switch n {
+	case billingNotePartial:
+		return "Partial"
+	case billingNoteUnknownSKU:
+		return "Effective budget; SKU unknown"
+	default:
+		return "Estimate"
+	}
+}
+
+func (n copilotMetricsBillingNote) Description() string {
+	switch n {
+	case billingNotePartial:
+		return "A marked amount is a subtotal of known values. A marked status means some billing data is missing or could not be fetched."
+	case billingNoteUnknownSKU:
+		return "The amount includes an effective budget that could not be verified as an AI credit budget."
+	default:
+		return "The usage percentage is an estimate because the budget includes an effective budget with an unknown SKU."
+	}
+}
+
+func (n copilotMetricsBillingNote) LinkLabel(noteOnly bool) string {
+	if n == billingNotePartial {
+		if noteOnly {
+			return "Partial billing status"
+		}
+		return "Partial amount"
+	}
+	return n.Label()
+}
+
+type copilotMetricsBillingAnnotation struct {
+	Notes    []copilotMetricsBillingNote
+	NoteOnly bool
+}
+
+type copilotMetricsBillingCell struct {
+	value string
+	copilotMetricsBillingAnnotation
+}
+
+type copilotMetricsBillingTable struct {
+	id          copilotmetrics.Section
+	title       string
+	description string
+	columns     []copilotMetricsBillingColumn
+	rows        [][]copilotMetricsBillingCell
+}
+
+func (t *copilotMetricsBillingTable) notes() []copilotMetricsBillingNote {
+	used := make(map[copilotMetricsBillingNote]bool)
+	for _, row := range t.rows {
+		for _, cell := range row {
+			for _, note := range cell.Notes {
+				used[note] = true
+			}
+		}
+	}
+	var notes []copilotMetricsBillingNote
+	for _, note := range []copilotMetricsBillingNote{billingNotePartial, billingNoteUnknownSKU, billingNoteEstimate} {
+		if used[note] {
+			notes = append(notes, note)
+		}
+	}
+	return notes
+}
+
+func copilotMetricsBillingTableForSection(s *copilotmetrics.Summary, section copilotmetrics.Section) *copilotMetricsBillingTable {
+	switch {
+	case section == copilotmetrics.SectionUser && len(s.UserBillings) > 0:
+		table := &copilotMetricsBillingTable{
+			id: copilotMetricsUserBillingSectionID, title: "By user (billing)",
+			description: copilotMetricsUserBillingDescription(s), columns: copilotMetricsBillingColumns(s),
+		}
+		for i, row := range s.UserBillings {
+			table.rows = append(table.rows, copilotMetricsBillingCells(s, i+1, row.Login, row, nil))
+		}
+		return table
+	case section == copilotmetrics.SectionTeam && len(s.TeamBillings) > 0:
+		table := &copilotMetricsBillingTable{
+			id: copilotMetricsTeamBillingSectionID, title: "By team (billing)",
+			description: copilotMetricsTeamBillingDescription(s), columns: copilotMetricsBillingColumns(s),
+		}
+		table.columns[1].label = "Team"
+		table.columns = slices.Insert(table.columns, 2, copilotMetricsBillingColumn{label: "Members", numeric: true})
+		for i, row := range s.TeamBillings {
+			table.rows = append(table.rows, copilotMetricsBillingCells(s, i+1, row.Slug, row.Billing, &row))
+		}
+		return table
+	default:
+		return nil
+	}
+}
+
+func copilotMetricsBillingColumns(s *copilotmetrics.Summary) []copilotMetricsBillingColumn {
 	columns := []copilotMetricsBillingColumn{{label: "#", numeric: true}, {label: "User"}}
 	addMonth := func(month string) {
 		columns = append(columns,
@@ -138,47 +239,67 @@ func copilotMetricsUserBillingTable(s *copilotmetrics.Summary) ([]copilotMetrics
 		addMonth(copilotMetricsBillingMonthLabel(month.Start, month.ToDate))
 	}
 	columns = append(columns, copilotMetricsBillingColumn{label: "Budget", numeric: true}, copilotMetricsBillingColumn{label: "Status"})
-	formatAmount := func(amount *float64) string {
-		if amount == nil {
-			return copilotMetricsNA
-		}
-		return fmt.Sprintf("$%.2f", *amount)
+	return columns
+}
+
+func copilotMetricsBillingAmount(amount *float64, partial bool) copilotMetricsBillingCell {
+	if amount == nil {
+		return copilotMetricsBillingCell{value: copilotMetricsNA}
 	}
-	rows := make([][]string, 0, len(s.UserBillings))
-	for i, row := range s.UserBillings {
-		cells := []string{
-			strconv.Itoa(i + 1), row.Login, formatAmount(row.GrossBillingAmount), formatAmount(row.BillingAmount),
-			formatCopilotMetricsUserBudgetUsage(row.GrossBillingAmount, row),
-		}
-		if s.BillingEndMonth != nil {
-			cells = append(cells, formatAmount(row.EndMonthGrossBillingAmount), formatAmount(row.EndMonthBillingAmount),
-				formatCopilotMetricsUserBudgetUsage(row.EndMonthGrossBillingAmount, row))
-		}
-		rows = append(rows, append(cells, formatCopilotMetricsUserBudget(row), row.FetchStatus))
+	cell := copilotMetricsBillingCell{value: fmt.Sprintf("$%.2f", *amount)}
+	if partial {
+		cell.Notes = append(cell.Notes, billingNotePartial)
 	}
-	return columns, rows
+	return cell
+}
+
+func copilotMetricsBillingCells(s *copilotmetrics.Summary, rank int, name string, row copilotmetrics.UserBillingRow, team *copilotmetrics.TeamBillingRow) []copilotMetricsBillingCell {
+	cells := []copilotMetricsBillingCell{{value: strconv.Itoa(rank)}, {value: name}}
+	if team != nil {
+		cells = append(cells, copilotMetricsBillingCell{value: strconv.Itoa(team.Members)})
+	}
+	partialBudget := team != nil && team.BudgetUsers < team.Members
+	addMonth := func(gross, net *float64, partialGross, partialNet bool) {
+		usage := copilotMetricsBillingCell{value: copilotMetricsNA}
+		if !partialGross && !partialBudget {
+			usage.value = formatCopilotMetricsUserBudgetUsage(gross, row)
+			if usage.value != copilotMetricsNA && row.BudgetSKUUnknown {
+				usage.Notes = append(usage.Notes, billingNoteEstimate)
+			}
+		}
+		cells = append(cells, copilotMetricsBillingAmount(gross, partialGross), copilotMetricsBillingAmount(net, partialNet), usage)
+	}
+	addMonth(row.GrossBillingAmount, row.BillingAmount, team != nil && team.GrossUsers < team.Members, team != nil && team.NetUsers < team.Members)
+	if s.BillingEndMonth != nil {
+		addMonth(row.EndMonthGrossBillingAmount, row.EndMonthBillingAmount,
+			team != nil && team.EndGrossUsers < team.Members, team != nil && team.EndNetUsers < team.Members)
+	}
+	budget := copilotMetricsBillingAmount(row.SpendingLimitUSD, partialBudget)
+	if row.SpendingLimitUSD != nil && row.BudgetSKUUnknown {
+		budget.Notes = append(budget.Notes, billingNoteUnknownSKU)
+	}
+	status := copilotMetricsBillingCell{value: row.FetchStatus}
+	if row.FetchStatus == "partial" {
+		status.Notes = append(status.Notes, billingNotePartial)
+		status.NoteOnly = true
+	}
+	return append(cells, budget, status)
+}
+
+func copilotMetricsTeamBillingDescription(s *copilotmetrics.Summary) string {
+	description := copilotMetricsUserBillingDescription(s)
+	description += " Team attribution uses current memberships visible to the caller, not historical memberships. Each report user's full amounts and personal budget count in every team they belong to, including inherited memberships returned by GitHub; team totals overlap. Members counts report users, not the full roster. Budgets sum personal budgets, not configured team budgets. No visible team does not prove absence of membership in inaccessible teams. Percentages require complete gross and budget coverage."
+	if !s.TeamBillingRetrievedAt.IsZero() {
+		description += " Memberships retrieved at " + s.TeamBillingRetrievedAt.UTC().Format("2006-01-02 15:04 UTC") + "."
+	}
+	return description
 }
 
 func formatCopilotMetricsUserBudgetUsage(gross *float64, row copilotmetrics.UserBillingRow) string {
 	if gross == nil || row.SpendingLimitUSD == nil || *row.SpendingLimitUSD <= 0 {
 		return copilotMetricsNA
 	}
-	usage := formatCopilotMetricsRate(*gross / *row.SpendingLimitUSD, true)
-	if row.BudgetSKUUnknown {
-		usage += " (estimate)"
-	}
-	return usage
-}
-
-func formatCopilotMetricsUserBudget(row copilotmetrics.UserBillingRow) string {
-	if row.SpendingLimitUSD == nil {
-		return copilotMetricsNA
-	}
-	amount := fmt.Sprintf("$%.2f", *row.SpendingLimitUSD)
-	if row.BudgetSKUUnknown {
-		amount += " (effective; SKU unknown)"
-	}
-	return amount
+	return formatCopilotMetricsRate(*gross / *row.SpendingLimitUSD, true)
 }
 
 func copilotMetricsGeneratedText(s *copilotmetrics.Summary) string {

@@ -28,15 +28,28 @@ type UserBillingSource struct {
 }
 
 // ResolveUserBillingSource returns nil when per-user billing is not enabled.
-// An enterprise override keeps the metrics host and reads enterprise-wide billing.
 func ResolveUserBillingSource(metrics gh.CopilotMetricsSource, sections SectionSet, enabled bool, enterprise *string) (*UserBillingSource, error) {
-	include := enabled && sections.Has(SectionUser)
+	return ResolveBillingSource(metrics, sections, enabled, false, enterprise)
+}
+
+// ResolveBillingSource returns nil when neither user nor team billing is enabled.
+// An enterprise override keeps the metrics host and reads enterprise-wide billing.
+func ResolveBillingSource(metrics gh.CopilotMetricsSource, sections SectionSet, enabled, teams bool, enterprise *string) (*UserBillingSource, error) {
+	if teams {
+		if metrics.Enterprise {
+			return nil, fmt.Errorf("--include-team-billing requires organization metrics, not --enterprise")
+		}
+		if !sections.Has(SectionTeam) {
+			return nil, fmt.Errorf("--include-team-billing requires --section team or --section all")
+		}
+	}
+	include := enabled && sections.Has(SectionUser) || teams
 	if enterprise != nil {
 		if metrics.Enterprise {
 			return nil, fmt.Errorf("--billing-enterprise requires --org, not --enterprise")
 		}
 		if !include {
-			return nil, fmt.Errorf("--billing-enterprise requires --include-user-billing with --section user or --section all")
+			return nil, fmt.Errorf("--billing-enterprise requires --include-user-billing with --section user or --section all, or --include-team-billing with --section team")
 		}
 		if !billingEnterpriseSlugPattern.MatchString(*enterprise) {
 			return nil, fmt.Errorf("--billing-enterprise must be an enterprise slug without a host or URL")

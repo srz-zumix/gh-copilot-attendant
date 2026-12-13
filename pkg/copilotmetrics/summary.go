@@ -195,6 +195,7 @@ type UserRow struct {
 // UserBillingRow represents per-user billing information for a specific period.
 type UserBillingRow struct {
 	Login              string
+	TeamIDs            []int64  // current visible team memberships, used by the HTML billing filter
 	BillingAmount      *float64 // net in USD; nil if unavailable
 	BillingAmountUSD   string   // formatted display
 	GrossBillingAmount *float64 // before discounts in USD; nil if unavailable
@@ -232,8 +233,8 @@ type Summary struct {
 	EndDay             string
 	Days               int
 	BillingEnterprise  string
-	BillingPeriodStart string // YYYY-MM-01, only set if IncludeUserBilling
-	BillingPeriodEnd   string // YYYY-MM-NN, only set if IncludeUserBilling
+	BillingPeriodStart string // YYYY-MM-01, only set if user or team billing is included
+	BillingPeriodEnd   string // YYYY-MM-NN, only set if user or team billing is included
 	// BillingPeriodToDate marks a billing month still in progress at retrieval.
 	BillingPeriodToDate bool
 	// BillingEndMonth is the month containing EndDay when it differs from the first billing month.
@@ -258,6 +259,9 @@ type Summary struct {
 	Users                         []UserRow
 	AllUsers                      []UserRow
 	UserBillings                  []UserBillingRow
+	UserBillingFilter             *UserBillingFilter
+	TeamBillings                  []TeamBillingRow
+	TeamBillingRetrievedAt        time.Time
 	Rich                          *RichMetrics
 
 	// Omitted is the number of rows dropped by Top per section.
@@ -274,6 +278,7 @@ type SummaryOptions struct {
 	GeneratedAt        time.Time
 	IncludeRichMetrics bool
 	IncludeUserBilling bool
+	IncludeTeamBilling bool
 }
 
 // BuildSummary aggregates a dataset. Active-user metrics are snapshots and never summed:
@@ -329,18 +334,31 @@ func BuildSummary(ds *Dataset, opts SummaryOptions) *Summary {
 		rows := buildUsers(ds.userReportDays())
 		s.AllUsers = rows
 		s.Users = limit(s, SectionUser, rows)
-		if opts.IncludeUserBilling && len(ds.UserBillings) > 0 {
-			s.BillingEnterprise = ds.BillingEnterprise
-			s.BillingPeriodStart = ds.UserBillings[0].PeriodStart
-			s.BillingPeriodEnd = ds.UserBillings[0].PeriodEnd
-			s.BillingPeriodToDate = ds.UserBillings[0].PeriodToDate
-			if month := ds.UserBillings[0].EndMonth; month != nil {
-				s.BillingEndMonth = &BillingMonth{Start: month.PeriodStart, End: month.PeriodEnd, ToDate: month.ToDate}
-			}
+	}
+	if (opts.IncludeUserBilling && sections.Has(SectionUser) || opts.IncludeTeamBilling && sections.Has(SectionTeam)) && len(ds.UserBillings) > 0 {
+		s.BillingEnterprise = ds.BillingEnterprise
+		s.BillingPeriodStart = ds.UserBillings[0].PeriodStart
+		s.BillingPeriodEnd = ds.UserBillings[0].PeriodEnd
+		s.BillingPeriodToDate = ds.UserBillings[0].PeriodToDate
+		if month := ds.UserBillings[0].EndMonth; month != nil {
+			s.BillingEndMonth = &BillingMonth{Start: month.PeriodStart, End: month.PeriodEnd, ToDate: month.ToDate}
+		}
+		if opts.IncludeUserBilling && sections.Has(SectionUser) {
 			s.UserBillings = buildUserBillings(ds.UserBillings)
-			if s.Top > 0 && len(s.UserBillings) > s.Top {
-				s.UserBillings = s.UserBillings[:s.Top]
+		}
+		if opts.IncludeTeamBilling && sections.Has(SectionTeam) {
+			s.TeamBillingRetrievedAt = ds.TeamBillingRetrievedAt
+			s.TeamBillings = buildTeamBillings(ds.UserBillings, ds.CurrentBillingTeams)
+			if len(s.UserBillings) > 0 {
+				s.UserBillingFilter = buildUserBillingFilter(s.UserBillings, s.TeamBillings, s.Top)
 			}
+			if s.Top > 0 && len(s.TeamBillings) > s.Top {
+				s.Omitted["team-billing"] = len(s.TeamBillings) - s.Top
+				s.TeamBillings = s.TeamBillings[:s.Top]
+			}
+		}
+		if s.Top > 0 && len(s.UserBillings) > s.Top {
+			s.UserBillings = s.UserBillings[:s.Top]
 		}
 	}
 	if sections.Has(SectionModel) || opts.IncludeRichMetrics {

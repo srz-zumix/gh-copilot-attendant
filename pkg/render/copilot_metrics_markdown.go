@@ -12,6 +12,7 @@ type copilotMetricsMarkdownTable struct {
 	Headers []string
 	Numeric []bool
 	Rows    [][]string
+	Notes   []copilotMetricsBillingNote
 }
 
 type copilotMetricsMarkdownSection struct {
@@ -56,6 +57,12 @@ func writeCopilotMetricsMarkdownTable(b *strings.Builder, t copilotMetricsMarkdo
 			rc[i] = escapeCopilotMetricsMarkdownCell(c)
 		}
 		fmt.Fprintf(b, "| %s |\n", strings.Join(rc, " | "))
+	}
+	if len(t.Notes) > 0 {
+		b.WriteString("\n")
+		for _, note := range t.Notes {
+			fmt.Fprintf(b, "- [%d] **%s:** %s\n", note, note.Label(), note.Description())
+		}
 	}
 }
 
@@ -205,10 +212,9 @@ func copilotMetricsMarkdownSections(s *copilotmetrics.Summary) []copilotMetricsM
 			continue
 		}
 		sections = append(sections, section)
-		if id == copilotmetrics.SectionUser && len(s.UserBillings) > 0 {
-			columns, rows := copilotMetricsUserBillingTable(s)
-			table := copilotMetricsMarkdownTable{Rows: rows}
-			for _, column := range columns {
+		if billing := copilotMetricsBillingTableForSection(s, id); billing != nil {
+			table := copilotMetricsMarkdownTable{Notes: billing.notes()}
+			for _, column := range billing.columns {
 				label := column.label
 				if column.month != "" {
 					label += " " + column.month
@@ -216,10 +222,23 @@ func copilotMetricsMarkdownSections(s *copilotmetrics.Summary) []copilotMetricsM
 				table.Headers = append(table.Headers, label)
 				table.Numeric = append(table.Numeric, column.numeric)
 			}
+			for _, row := range billing.rows {
+				cells := make([]string, len(row))
+				for i, cell := range row {
+					if !cell.NoteOnly {
+						cells[i] = cell.value
+					}
+					for _, note := range cell.Notes {
+						cells[i] += fmt.Sprintf("[%d]", note)
+					}
+				}
+				table.Rows = append(table.Rows, cells)
+			}
 			sections = append(sections, copilotMetricsMarkdownSection{
-				ID:          copilotMetricsUserBillingSectionID,
-				Title:       "By user (billing)",
-				Description: copilotMetricsUserBillingDescription(s),
+				ID:          billing.id,
+				Title:       billing.title,
+				Description: billing.description,
+				Omitted:     s.Omitted[billing.id],
 				Table:       table,
 			})
 		}

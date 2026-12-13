@@ -42,18 +42,19 @@ func newUserBillingTestService(t *testing.T, handler http.HandlerFunc) *copilotb
 
 func fixtureUserBillingSource(t *testing.T, enterprise *string) UserBillingSource {
 	t.Helper()
-	source, err := ResolveUserBillingSource(fixtureBillingMetricsSource(), SectionSet{SectionUser: true}, true, enterprise)
+	source, err := ResolveBillingSource(fixtureBillingMetricsSource(), SectionSet{SectionUser: true}, true, false, enterprise)
 	require.NoError(t, err)
 	require.NotNil(t, source)
 	return *source
 }
 
-func TestResolveUserBillingSource(t *testing.T) {
+func TestResolveBillingSource(t *testing.T) {
 	userSections := SectionSet{SectionUser: true}
 	for _, tt := range []struct {
 		name       string
 		enterprise bool
 		enabled    bool
+		teams      bool
 		sections   SectionSet
 		override   *string
 		wantOwner  string
@@ -70,6 +71,11 @@ func TestResolveUserBillingSource(t *testing.T) {
 		{name: "without user section", enabled: true, override: new("fixture-ent"), wantErr: "with --section user or --section all"},
 		{name: "host prefix", enabled: true, sections: userSections, override: new("code.example.test/fixture-ent"), wantErr: "must be an enterprise slug"},
 		{name: "empty override", enabled: true, sections: userSections, override: new(""), wantErr: "must be an enterprise slug"},
+		{name: "team only", teams: true, sections: sections(SectionTeam), wantOwner: "fixture-org", wantScope: copilotbilling.ScopeOrganization},
+		{name: "team enterprise billing", teams: true, sections: sections(SectionTeam), override: new("fixture-ent"), wantOwner: "fixture-ent", wantScope: copilotbilling.ScopeEnterprise},
+		{name: "both tables", teams: true, enabled: true, sections: sections(SectionTeam, SectionUser), wantOwner: "fixture-org", wantScope: copilotbilling.ScopeOrganization},
+		{name: "team without section", teams: true, sections: userSections, wantErr: "requires --section team"},
+		{name: "team enterprise metrics", teams: true, enterprise: true, sections: sections(SectionTeam), wantErr: "requires organization metrics"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			metrics := fixtureBillingMetricsSource()
@@ -77,7 +83,7 @@ func TestResolveUserBillingSource(t *testing.T) {
 				metrics.Enterprise = true
 				metrics.Owner.Owner = "fixture-ent"
 			}
-			source, err := ResolveUserBillingSource(metrics, tt.sections, tt.enabled, tt.override)
+			source, err := ResolveBillingSource(metrics, tt.sections, tt.enabled, tt.teams, tt.override)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

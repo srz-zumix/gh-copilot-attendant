@@ -114,8 +114,9 @@ func TestRenderCopilotMetricsUserBilling(t *testing.T) {
 	assert.Contains(t, md, "| # | User | Gross | Net | Usage % | Budget | Status |")
 	assert.NotContains(t, md, "An asterisk marks a month-to-date column.")
 	assert.Contains(t, md, "| 1 | fixture-member | $2.50 | $0.00 | 5.0% | $50.00 | success |")
-	assert.Contains(t, md, "| 2 | fixture-inherited | n/a | n/a | n/a | $75.00 (effective; SKU unknown) | partial |")
-	assert.Contains(t, md, "could not be verified as an AI credit budget")
+	assert.Contains(t, md, "| 2 | fixture-inherited | n/a | n/a | n/a | $75.00[2] | [1] |\n\n- [1] **Partial:**")
+	assert.Contains(t, md, "- [2] **Effective budget; SKU unknown:**")
+	assert.NotContains(t, md, "- [3] **Estimate:**", "unused notes are not shown")
 
 	out, err := RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{Rich: true})
 	require.NoError(t, err)
@@ -123,8 +124,10 @@ func TestRenderCopilotMetricsUserBilling(t *testing.T) {
 	assert.Contains(t, out, "2031-04-01 through 2031-04-30")
 	assert.Contains(t, out, provenance)
 	assert.Contains(t, out, `<tr><td class="num">1</td><td class="">fixture-member</td><td class="num heatmap">$2.50</td><td class="num heatmap">$0.00</td><td class="num heatmap">5.0%</td><td class="num heatmap">$50.00</td><td class="">success</td></tr>`)
-	assert.Contains(t, out, `<td class="num heatmap">$75.00 (effective; SKU unknown)</td>`)
-	assert.Contains(t, out, "could not be verified as an AI credit budget")
+	assert.Contains(t, out, `<td class="num heatmap" data-sort-value="$75.00">$75.00<sup class="billing-note-ref"><a href="#user-billing-note-2" aria-label="Effective budget; SKU unknown (note 2)">2</a></sup></td>`)
+	assert.Contains(t, out, `<td class="" data-sort-value="partial"><sup class="billing-note-ref"><a href="#user-billing-note-1" aria-label="Partial billing status (note 1)">1</a></sup></td>`)
+	assert.Contains(t, out, `<li id="user-billing-note-2"><strong>[2] Effective budget; SKU unknown:</strong>`)
+	assert.NotContains(t, out, `id="user-billing-note-3"`)
 }
 
 func TestRenderCopilotMetricsUserBillingEndMonth(t *testing.T) {
@@ -144,16 +147,15 @@ func TestRenderCopilotMetricsUserBillingEndMonth(t *testing.T) {
 	md := RenderCopilotMetricsMarkdown(s)
 	assert.Contains(t, md, "2031-04-01 through 2031-04-30 and for 2031-05-01 through 2031-05-10 (month to date)")
 	assert.Contains(t, md, "| # | User | Gross 2031-04 | Net 2031-04 | Usage % 2031-04 | Gross 2031-05* | Net 2031-05* | Usage % 2031-05* | Budget | Status |")
-	assert.Contains(t, md, "| 1 | fixture-member | $4.00 | $2.50 | 16.0% (estimate) | $29.17 | $20.00 | 116.7% (estimate) | $25.00 (effective; SKU unknown) | success |")
-	assert.Contains(t, md, "Percentages based on it are marked as estimates.")
+	assert.Contains(t, md, "| 1 | fixture-member | $4.00 | $2.50 | 16.0%[3] | $29.17 | $20.00 | 116.7%[3] | $25.00[2] | success |")
+	assert.Contains(t, md, "- [3] **Estimate:** The usage percentage is an estimate")
 	assert.Contains(t, md, "An asterisk marks a month-to-date column.")
 
 	out, err := RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{})
 	require.NoError(t, err)
 	assert.Contains(t, out, `<th scope="col" class="num heatmap" aria-sort="none"><button class="sort-button" type="button">Gross <span class="billing-month">2031-04</span></button></th>`)
 	assert.Contains(t, out, `<th scope="col" class="num heatmap" aria-sort="none"><button class="sort-button" type="button">Usage % <span class="billing-month">2031-05*</span></button></th>`)
-	assert.Contains(t, out, `<td class="num heatmap">$29.17</td><td class="num heatmap">$20.00</td><td class="num heatmap">116.7% (estimate)</td><td class="num heatmap">$25.00 (effective; SKU unknown)</td><td class="">success</td>`)
-	assert.Contains(t, out, `.replace(/^\$/, "")`, "dollar amounts must be sortable")
+	assert.Contains(t, out, `<td class="num heatmap" data-sort-value="116.7%">116.7%<sup class="billing-note-ref"><a href="#user-billing-note-3" aria-label="Estimate (note 3)">3</a></sup></td>`)
 }
 
 func TestFormatCopilotMetricsUserBudgetUsage(t *testing.T) {
@@ -171,6 +173,142 @@ func TestFormatCopilotMetricsUserBudgetUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, formatCopilotMetricsUserBudgetUsage(tt.gross, copilotmetrics.UserBillingRow{SpendingLimitUSD: tt.budget}))
 		})
+	}
+}
+
+func TestRenderCopilotMetricsTeamBilling(t *testing.T) {
+	ds := &copilotmetrics.Dataset{
+		Days: []string{"2031-04-20", "2031-05-09"}, BillingEnterprise: "fixture-ent",
+		CurrentBillingTeams: []copilotmetrics.BillingTeam{
+			{ID: 91, Slug: "fixture-alpha", Logins: []string{"fixture-a", "fixture-b"}},
+			{ID: 92, Slug: "fixture-beta", Logins: []string{"fixture-a"}},
+			{ID: 93, Slug: "fixture-zero", Logins: []string{"fixture-zero"}},
+		},
+		UserBillings: []copilotmetrics.UserBillingInfo{
+			{
+				Login: "fixture-a", GrossAmount: new(12.0), Amount: new(2.0), SpendingLimit: new(20.0),
+				BudgetSKUUnknown: true, Status: "success", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30",
+				EndMonth: &copilotmetrics.UserBillingMonth{
+					GrossAmount: new(30.0), Amount: new(15.0), PeriodStart: "2031-05-01", PeriodEnd: "2031-05-10", ToDate: true,
+				},
+			},
+			{
+				Login: "fixture-b", Amount: new(4.0), Status: "partial",
+				PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30",
+				EndMonth: &copilotmetrics.UserBillingMonth{
+					PeriodStart: "2031-05-01", PeriodEnd: "2031-05-10", ToDate: true,
+				},
+			},
+			{
+				Login: "fixture-zero", GrossAmount: new(0.0), Amount: new(0.0), SpendingLimit: new(0.0),
+				Status: "success", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30",
+				EndMonth: &copilotmetrics.UserBillingMonth{
+					GrossAmount: new(0.0), Amount: new(0.0), PeriodStart: "2031-05-01", PeriodEnd: "2031-05-10", ToDate: true,
+				},
+			},
+		},
+		TeamBillingRetrievedAt: time.Date(2031, 5, 10, 1, 0, 0, 0, time.UTC),
+	}
+	s := copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+		Sections: copilotmetrics.SectionSet{copilotmetrics.SectionTeam: true}, IncludeTeamBilling: true,
+	})
+	md := RenderCopilotMetricsMarkdown(s)
+	assert.Contains(t, md, "## By team (billing)")
+	assert.NotContains(t, md, "## By user")
+	assert.Contains(t, md, "| # | Team | Members | Gross 2031-04 | Net 2031-04 | Usage % 2031-04 | Gross 2031-05* | Net 2031-05* | Usage % 2031-05* | Budget | Status |")
+	assert.Contains(t, md, "| 1 | fixture-alpha | 2 | $12.00[1] | $6.00 | n/a | $30.00[1] | $15.00[1] | n/a | $20.00[1][2] | [1] |")
+	assert.Contains(t, md, "| 2 | fixture-beta | 1 | $12.00 | $2.00 | 60.0%[3] | $30.00 | $15.00 | 150.0%[3] | $20.00[2] | success |")
+	assert.Contains(t, md, "| 3 | fixture-zero | 1 | $0.00 | $0.00 | n/a | $0.00 | $0.00 | n/a | $0.00 | success |")
+	for _, text := range []string{
+		"Charges are enterprise-wide (fixture-ent)", "including inherited memberships",
+		"team totals overlap", "not historical memberships", "not configured team budgets",
+		"Members counts report users", "does not prove absence of membership",
+		"Memberships retrieved at 2031-05-10 01:00 UTC", "- [3] **Estimate:**",
+	} {
+		assert.Contains(t, md, text)
+	}
+	for _, rich := range []bool{false, true} {
+		out, err := RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{Rich: rich})
+		require.NoError(t, err)
+		assert.Contains(t, out, `id="section-heading-team-billing"`)
+		assert.NotContains(t, out, `id="section-heading-user-billing"`)
+		assert.Contains(t, out, `<td class="num">1</td><td class="">fixture-alpha</td><td class="num heatmap">2</td><td class="num heatmap" data-sort-value="$12.00">$12.00<sup`)
+		assert.Contains(t, out, `<td class="num heatmap" data-sort-value="$20.00">$20.00<sup class="billing-note-ref"><a href="#team-billing-note-1" aria-label="Partial amount (note 1)">1</a></sup><sup class="billing-note-ref"><a href="#team-billing-note-2" aria-label="Effective budget; SKU unknown (note 2)">2</a></sup></td>`)
+		assert.Contains(t, out, `<li id="team-billing-note-1"><strong>[1] Partial:</strong> A marked amount is a subtotal of known values.`)
+		assert.Contains(t, out, `<th scope="col" class="num heatmap" aria-sort="none"><button class="sort-button" type="button">Usage % <span class="billing-month">2031-05*</span></button></th>`)
+		assert.Contains(t, out, "Charges are enterprise-wide (fixture-ent)")
+		assert.Contains(t, out, ".billing-month { white-space: nowrap; }")
+	}
+	ds.UserBillings[1].SpendingLimit = new(30.0)
+	ds.UserBillings[1].GrossAmount = new(0.0)
+	ds.UserBillings[1].Amount = nil
+	ds.UserBillings[1].EndMonth.GrossAmount = new(0.0)
+	s = copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+		Sections: copilotmetrics.SectionSet{copilotmetrics.SectionTeam: true}, IncludeTeamBilling: true,
+	})
+	md = RenderCopilotMetricsMarkdown(s)
+	assert.Contains(t, md, "$12.00 | $2.00[1] | 24.0%[3]")
+	assert.Contains(t, md, "$30.00 | $15.00[1] | 60.0%[3]", "net missing does not invalidate a complete gross/budget ratio")
+	s = copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+		Sections: copilotmetrics.SectionSet{copilotmetrics.SectionTeam: true}, IncludeTeamBilling: true, Top: 1,
+	})
+	assert.Contains(t, RenderCopilotMetricsMarkdown(s), "2 more row(s) omitted by --top.")
+	out, err := RenderCopilotMetricsHTML(s)
+	require.NoError(t, err)
+	assert.Contains(t, out, "2 more row(s) omitted by --top.")
+	ds.UserBillings[0].EndMonth, ds.UserBillings[1].EndMonth, ds.UserBillings[2].EndMonth = nil, nil, nil
+	ds.UserBillings[0].GrossAmount = nil
+	ds.UserBillings[0].SpendingLimit = nil
+	ds.UserBillings[1].GrossAmount = nil
+	ds.UserBillings[1].SpendingLimit = nil
+	s = copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+		Sections: copilotmetrics.SectionSet{copilotmetrics.SectionTeam: true}, IncludeTeamBilling: true,
+	})
+	md = RenderCopilotMetricsMarkdown(s)
+	assert.Contains(t, md, "| # | Team | Members | Gross | Net | Usage % | Budget | Status |")
+	assert.Contains(t, md, "| fixture-alpha | 2 | n/a | $2.00[1] | n/a | n/a | [1] |")
+	assert.NotContains(t, md, "Gross 2031-05")
+}
+
+func TestRenderCopilotMetricsUserBillingTeamFilter(t *testing.T) {
+	ds := &copilotmetrics.Dataset{
+		Days: []string{"2031-04-02"},
+		UserBillings: []copilotmetrics.UserBillingInfo{
+			{Login: "fixture-first", Amount: new(10.0), GrossAmount: new(10.0), SpendingLimit: new(20.0), Status: "success", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30"},
+			{Login: "fixture-second", Amount: new(5.0), GrossAmount: new(5.0), SpendingLimit: new(20.0), Status: "success", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30"},
+			{Login: "fixture-third", Amount: new(1.0), GrossAmount: new(1.0), SpendingLimit: new(20.0), BudgetSKUUnknown: true, Status: "success", PeriodStart: "2031-04-01", PeriodEnd: "2031-04-30"},
+		},
+		CurrentBillingTeams: []copilotmetrics.BillingTeam{
+			{ID: 91, Slug: "fixture-alpha", Logins: []string{"fixture-second"}},
+			{ID: 92, Slug: `fixture-<&"beta`, Logins: []string{"fixture-third"}},
+		},
+	}
+	for _, enabled := range []bool{true, false} {
+		s := copilotmetrics.BuildSummary(ds, copilotmetrics.SummaryOptions{
+			Sections:           copilotmetrics.SectionSet{copilotmetrics.SectionUser: true, copilotmetrics.SectionTeam: true},
+			IncludeUserBilling: true, IncludeTeamBilling: enabled, Top: 1,
+		})
+		md := RenderCopilotMetricsMarkdown(s)
+		assert.NotContains(t, md, "fixture-third", "Markdown keeps the original top and does not embed filter candidates")
+		for _, rich := range []bool{false, true} {
+			html, err := RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{Rich: rich})
+			require.NoError(t, err)
+			if !enabled {
+				assert.NotContains(t, html, `<select id="user-billing-team">`)
+				assert.NotContains(t, html, "fixture-third")
+				continue
+			}
+			assert.Contains(t, html, `<div class="billing-team-controls" hidden><label for="user-billing-team">Team</label> <select id="user-billing-team">`)
+			assert.Contains(t, html, `<option value="">All teams</option>`)
+			assert.Contains(t, html, `<option value="91">fixture-alpha</option>`)
+			assert.Contains(t, html, `<option value="92">fixture-&lt;&amp;&#34;beta</option>`, "options are escaped and include teams outside the team table top")
+			assert.Contains(t, html, `<option value="none">No visible team</option>`)
+			assert.Contains(t, html, `<table data-billing-top="1">`)
+			assert.Contains(t, html, `<tr data-billing-teams="91 " hidden><td class="num">2</td><td class="">fixture-second</td>`)
+			assert.Contains(t, html, `<tr data-billing-teams="92 " hidden><td class="num">3</td><td class="">fixture-third</td>`)
+			assert.Contains(t, html, `<tr data-billing-teams=""><td class="num">1</td><td class="">fixture-first</td>`)
+			assert.Contains(t, html, `id="user-billing-note-3"`, "notes needed by initially hidden rows remain available")
+		}
 	}
 }
 

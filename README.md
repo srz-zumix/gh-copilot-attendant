@@ -211,9 +211,33 @@ while in progress). Each month's budget usage is the gross amount as a
 percentage of the current budget. Use the enterprise slug from its URL. This
 requires access to the enterprise billing APIs. When an individual AI credit
 budget is unavailable, the report looks up the user's effective budget. If
-GitHub does not identify its product, the budget is labeled `SKU unknown` and
-its percentages are marked as estimates. See
+GitHub does not identify its product, numbered notes below the table explain
+the unknown SKU and estimated percentages. See
 [metrics report usage](docs/usage.md#metrics-report) for details.
+
+To add a separate team billing table using current visible memberships:
+
+```sh
+gh copilot-attendant metrics report --org example-org --section all \
+  --include-user-billing --include-team-billing \
+  --billing-enterprise example-enterprise --format html --rich
+```
+
+`--include-team-billing` is optional and requires organization metrics with
+`--section team` or `--section all`. User billing remains independently optional.
+Members counts users in the report, not the entire team. Each user's full
+charges and personal budget count in every current team; totals overlap.
+Usage percentages compare summed gross amounts with summed current personal
+budgets, not a configured team budget. Missing values produce marked subtotals
+and incomplete percentages are `n/a`. Teams are limited to those visible to
+the caller; `No visible team` does not prove that a user belongs to no team.
+
+With both billing flags, HTML adds a team selector to **By user (billing)**.
+Select a current team, **All teams**, or **No visible team**. The filter applies
+before selecting the first-month Net top users; column sorting reorders those
+selected users. It requires JavaScript and does not change Markdown.
+The HTML retains all report users' billing data to support filtering, even when
+`--top` hides them. Do not treat `--top` as a privacy boundary.
 
 To publish the report and maintain a history on a private or internal Pages
 site, add `--pages` and specify an existing destination repository:
