@@ -2176,10 +2176,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             });
             const top = Number(table.dataset.billingTop);
             const visible = new Set(top > 0 ? matching.slice(0, top) : matching);
-            let rank = 0;
+            const ranks = new Map();
+            matching.forEach((row, index) => { if (visible.has(row)) ranks.set(row, index + 1); });
             rows.forEach((row) => {
                 row.hidden = !visible.has(row);
-                if (!row.hidden) row.cells[0].textContent = String(++rank);
+                if (!row.hidden) row.cells[0].textContent = String(ranks.get(row));
                 body.appendChild(row);
             });
             const status = table.closest(".table-details").querySelector(".billing-filter-status");
