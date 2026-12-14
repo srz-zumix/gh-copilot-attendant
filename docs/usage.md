@@ -939,6 +939,12 @@ Exactly one of `--org` or `--enterprise` is required.
   The initial order and `--top` use the first month's net subtotal, after all
   report users have been aggregated. The existing daily "By team" usage
   section is unchanged. With no flag, no current-membership API calls are made.
+  Rich HTML adds one horizontal bar chart per displayed billing month,
+  comparing Gross and Net in USD on the same scale. The charts use the same
+  team rows and order as the table, including its `--top` limit. Partial
+  subtotals are marked, missing amounts remain `n/a`, and month-to-date
+  periods are labeled separately. The charts are not included in Markdown or
+  non-rich HTML.
   With `--include-user-billing` and the user section also selected, HTML adds
   a single-team selector to "By user (billing)". It uses the same current
   visible memberships and offers All teams and No visible team. Multi-team

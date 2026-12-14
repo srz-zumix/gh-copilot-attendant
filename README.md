@@ -232,6 +232,9 @@ budgets, not a configured team budget. Missing values produce marked subtotals
 and incomplete percentages are `n/a`. Teams are limited to those visible to
 the caller; `No visible team` does not prove that a user belongs to no team.
 
+Rich HTML also shows monthly Gross and Net as horizontal bars in
+**By team (billing)**, using the same teams and order as the table.
+
 With both billing flags, HTML adds a team selector to **By user (billing)**.
 Select a current team, **All teams**, or **No visible team**. The filter applies
 before selecting the first-month Net top users; column sorting reorders those

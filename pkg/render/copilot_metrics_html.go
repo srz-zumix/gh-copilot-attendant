@@ -676,6 +676,9 @@ func copilotMetricsHTMLSections(s *copilotmetrics.Summary, rich bool) []copilotM
 				Description: billing.description,
 				Table:       table,
 			}
+			if rich && billing.id == copilotMetricsTeamBillingSectionID {
+				billingSection.RichPanels = copilotMetricsTeamBillingPanels(s)
+			}
 			if omitted := s.Omitted[billing.id]; omitted > 0 {
 				billingSection.OmittedText = copilotMetricsMarkdownOmittedText(omitted)
 			}
@@ -1713,6 +1716,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .rich-panel figcaption, .chart-panel figcaption { font-size: var(--text-body); font-weight: 600; line-height: 1.5; margin-bottom: .5em; }
 .metric-chart { display: block; height: auto; width: 100%; --text-chart: 7px; }
 .metric-chart .grid { stroke: var(--border); stroke-width: 1; }
+.metric-chart .billing-zero-line { stroke: var(--muted); stroke-width: 1; }
 .metric-chart .axis, .metric-chart .legend, .stacked-chart .axis, .stacked-chart .legend, .chart .axis { fill: var(--muted); font-size: var(--text-chart); }
 .rich-panel-half .metric-chart { --text-chart: 13px; }
 .rich-panel-half .stacked-chart { --text-chart: 16px; }
