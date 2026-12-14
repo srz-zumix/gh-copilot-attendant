@@ -58,6 +58,36 @@ func (f *GitHubFetcher) AccountTypeByID(ctx context.Context, id int64) (string, 
 	return account.GetType(), nil
 }
 
+func (f *GitHubFetcher) CurrentBillingTeams(ctx context.Context) ([]BillingTeam, error) {
+	teams, err := gh.ListTeams(ctx, f.client, f.source.Owner)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BillingTeam, 0, len(teams))
+	for _, team := range teams {
+		if team == nil {
+			return nil, fmt.Errorf("current team response contained a null team")
+		}
+		out = append(out, BillingTeam{ID: team.GetID(), Slug: team.GetSlug()})
+	}
+	return out, nil
+}
+
+func (f *GitHubFetcher) CurrentBillingTeamMembers(ctx context.Context, slug string) ([]string, error) {
+	members, err := gh.ListTeamMembers(ctx, f.client, f.source.Owner, slug, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	logins := make([]string, 0, len(members))
+	for _, member := range members {
+		if member == nil {
+			return nil, fmt.Errorf("current member response contained a null member")
+		}
+		logins = append(logins, member.GetLogin())
+	}
+	return logins, nil
+}
+
 func githubRequestStatus(err error) string {
 	if _, ok := errors.AsType[*github.RateLimitError](err); ok {
 		return "rate_limited"

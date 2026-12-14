@@ -215,6 +215,39 @@ func TestCollectStopsAccountLookupsAfterRateLimit(t *testing.T) {
 	assert.Contains(t, ds.Warnings, "GitHub account type could not be confirmed for 2 account(s); those rows were kept in the per-user sections")
 }
 
+func TestCollectTeamBillingClassifiesAccountsWithoutUserSection(t *testing.T) {
+	const day = "2031-04-01"
+	for _, enabled := range []bool{false, true} {
+		var lookups int
+		f := &fakeFetcher{
+			users: map[string][]*github.CopilotUserDailyMetrics{day: {
+				{Day: day, UserID: 101, UserLogin: "fixture-org"},
+				{Day: day, UserID: 102, UserLogin: "fixture-member"},
+			}},
+			teams: map[string][]*github.CopilotUserTeamsDailyMetrics{day: nil},
+			accountType: func(_ context.Context, id int64) (string, error) {
+				lookups++
+				if id == 101 {
+					return "Organization", nil
+				}
+				return "User", nil
+			},
+		}
+		ds, err := Collect(t.Context(), f, CollectOptions{
+			Sections: sections(SectionTeam), Period: Period{Days: []string{day}}, IncludeTeamBilling: enabled, Concurrency: 1,
+		})
+		require.NoError(t, err)
+		assert.Len(t, ds.Users, 2, "raw daily team data is unchanged")
+		if enabled {
+			assert.Equal(t, 2, lookups)
+			assert.Equal(t, []string{"fixture-member"}, userBillingLogins(ds.userReportDays()))
+		} else {
+			assert.Zero(t, lookups)
+			assert.Len(t, ds.userReportDays(), 2)
+		}
+	}
+}
+
 func TestCollectPropagatesCancellationDuringAccountLookup(t *testing.T) {
 	const day = "2031-04-01"
 	ctx, cancel := context.WithCancel(t.Context())

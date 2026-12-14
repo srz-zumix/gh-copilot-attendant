@@ -381,12 +381,16 @@ func copilotMetricsTrendChart(trend []copilotmetrics.TrendPoint, title, kind str
 }
 
 type copilotMetricsHTMLTable struct {
-	Headers      []string
-	HeaderMonths []string
-	Rows         [][]string
-	Numeric      []bool
-	NumericClass []string
-	RowColors    []copilotMetricsHTMLRowColors
+	Headers            []string
+	HeaderMonths       []string
+	Rows               [][]string
+	Numeric            []bool
+	NumericClass       []string
+	RowColors          []copilotMetricsHTMLRowColors
+	BillingAnnotations map[int]map[int]copilotMetricsBillingAnnotation
+	BillingNotePrefix  copilotmetrics.Section
+	BillingNotes       []copilotMetricsBillingNote
+	UserBillingFilter  *copilotmetrics.UserBillingFilter
 }
 
 type copilotMetricsHTMLRowColors struct {
@@ -634,20 +638,48 @@ func copilotMetricsHTMLSections(s *copilotmetrics.Summary, rich bool) []copilotM
 			section.RichPanels = append(section.RichPanels, copilotMetricsUserPanels(users)...)
 		}
 		sections = append(sections, section)
-		if id == copilotmetrics.SectionUser && len(s.UserBillings) > 0 {
-			columns, rows := copilotMetricsUserBillingTable(s)
-			table := copilotMetricsHTMLTable{Rows: rows}
-			for _, column := range columns {
+		billingSummary := s
+		if id == copilotmetrics.SectionUser && s.UserBillingFilter != nil {
+			copy := *s
+			copy.UserBillings = s.UserBillingFilter.Rows
+			billingSummary = &copy
+		}
+		if billing := copilotMetricsBillingTableForSection(billingSummary, id); billing != nil {
+			table := copilotMetricsHTMLTable{BillingNotePrefix: billing.id, BillingNotes: billing.notes()}
+			if id == copilotmetrics.SectionUser {
+				table.UserBillingFilter = s.UserBillingFilter
+			}
+			if len(table.BillingNotes) > 0 {
+				table.BillingAnnotations = make(map[int]map[int]copilotMetricsBillingAnnotation)
+			}
+			for _, column := range billing.columns {
 				table.Headers = append(table.Headers, column.label)
 				table.HeaderMonths = append(table.HeaderMonths, column.month)
 				table.Numeric = append(table.Numeric, column.numeric)
 			}
-			sections = append(sections, copilotMetricsHTMLSection{
-				ID:          copilotMetricsUserBillingSectionID,
-				Title:       "By user (billing)",
-				Description: copilotMetricsUserBillingDescription(s),
+			for rowIndex, row := range billing.rows {
+				cells := make([]string, len(row))
+				for i, cell := range row {
+					cells[i] = cell.value
+					if len(cell.Notes) > 0 {
+						if table.BillingAnnotations[rowIndex] == nil {
+							table.BillingAnnotations[rowIndex] = make(map[int]copilotMetricsBillingAnnotation)
+						}
+						table.BillingAnnotations[rowIndex][i] = cell.copilotMetricsBillingAnnotation
+					}
+				}
+				table.Rows = append(table.Rows, cells)
+			}
+			billingSection := copilotMetricsHTMLSection{
+				ID:          billing.id,
+				Title:       billing.title,
+				Description: billing.description,
 				Table:       table,
-			})
+			}
+			if omitted := s.Omitted[billing.id]; omitted > 0 {
+				billingSection.OmittedText = copilotMetricsMarkdownOmittedText(omitted)
+			}
+			sections = append(sections, billingSection)
 		}
 	}
 	return sections
@@ -1588,14 +1620,19 @@ func copilotMetricsHTMLRichBarPanel(title string, values []copilotmetrics.RichVa
 }
 
 var copilotMetricsHTMLTemplate = template.Must(template.New("report").Parse(`{{define "chartFallbacks"}}{{range .Fallbacks}}{{if .SVG}}<span class="chart-tooltip-anchor" data-tooltip-anchor="{{.Target}}" aria-hidden="true"></span>{{end}}<div class="chart-tooltip-fallback" data-tooltip-target="{{.Target}}" aria-hidden="true" tabindex="-1">{{.Text}}</div>{{end}}
-<details class="chart-values"><summary>Chart values</summary><ul>{{range .Tooltips}}<li>{{.Text}}</li>{{end}}</ul></details>{{end}}{{define "metricsTable"}}<div class="table-wrap"><table>
+<details class="chart-values"><summary>Chart values</summary><ul>{{range .Tooltips}}<li>{{.Text}}</li>{{end}}</ul></details>{{end}}{{define "metricsTable"}}{{with .UserBillingFilter}}
+<div class="billing-team-controls" hidden><label for="user-billing-team">Team</label> <select id="user-billing-team"><option value="">All teams</option>{{range .Teams}}<option value="{{.ID}}">{{.Slug}}</option>{{end}}<option value="none">No visible team</option></select></div>
+<p class="billing-filter-status" role="status" aria-live="polite">Showing {{if and (gt .Top 0) (lt .Top (len .Rows))}}{{.Top}}{{else}}{{len .Rows}}{{end}} of {{len .Rows}} matching users.</p>
+{{end}}<div class="table-wrap"><table{{with .UserBillingFilter}} data-billing-top="{{.Top}}"{{end}}>
 <thead><tr>{{$classes := .NumericClass}}{{$months := .HeaderMonths}}{{range $i, $h := .Headers}}<th scope="col" class="{{index $classes $i}}" aria-sort="none"><button class="sort-button" type="button">{{$h}}{{if $months}}{{with index $months $i}} <span class="billing-month">{{.}}</span>{{end}}{{end}}</button></th>{{end}}</tr></thead>
 <tbody>
 {{- range $rowIndex, $row := .Rows}}
-<tr>{{range $i, $c := $row}}<td class="{{index $classes $i}}">{{if $.RowColors}}{{$colors := index $.RowColors $rowIndex}}{{if and (eq $i 0) $colors.Group}}<span class="dimension-key" style="background-color:{{$colors.Group}}" aria-hidden="true"></span>{{end}}{{if and (eq $i 1) $colors.Series}}<span class="dimension-key" style="background-color:{{$colors.Series}}" aria-hidden="true"></span>{{end}}{{end}}{{$c}}</td>{{end}}</tr>
+<tr{{with $.UserBillingFilter}} data-billing-teams="{{range (index .Rows $rowIndex).TeamIDs}}{{.}} {{end}}"{{if and (gt .Top 0) (ge $rowIndex .Top)}} hidden{{end}}{{end}}>{{range $i, $c := $row}}{{$annotation := index $.BillingAnnotations $rowIndex $i -}}
+<td class="{{index $classes $i}}"{{if $annotation.Notes}} data-sort-value="{{$c}}"{{end}}>{{if $.RowColors}}{{$colors := index $.RowColors $rowIndex}}{{if and (eq $i 0) $colors.Group}}<span class="dimension-key" style="background-color:{{$colors.Group}}" aria-hidden="true"></span>{{end}}{{if and (eq $i 1) $colors.Series}}<span class="dimension-key" style="background-color:{{$colors.Series}}" aria-hidden="true"></span>{{end}}{{end}}{{if not $annotation.NoteOnly}}{{$c}}{{end}}{{range $annotation.Notes}}<sup class="billing-note-ref"><a href="#{{$.BillingNotePrefix}}-note-{{.}}" aria-label="{{.LinkLabel $annotation.NoteOnly}} (note {{.}})">{{.}}</a></sup>{{end}}</td>{{end}}</tr>
 {{- end}}
 </tbody>
-</table></div>{{end}}<!DOCTYPE html>
+</table></div>{{if .BillingNotes}}
+<ul class="billing-notes" aria-label="Billing notes">{{range .BillingNotes}}<li id="{{$.BillingNotePrefix}}-note-{{.}}"><strong>[{{.}}] {{.Label}}:</strong> {{.Description}}</li>{{end}}</ul>{{end}}{{end}}<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -1622,9 +1659,16 @@ h3 { font-size: var(--text-body); font-weight: 600; margin: 1.5em 0 .25em; }
 table { border-collapse: collapse; margin: .5em 0; font-size: var(--text-detail); }
 th, td { border: 1px solid var(--border); padding: 4px 10px; white-space: nowrap; }
 th { background: var(--bg-alt); text-align: left; }
-#user-billing th, #user-billing td { padding-inline: 8px; }
-#user-billing th { white-space: normal; }
+#user-billing th, #user-billing td, #team-billing th, #team-billing td { padding-inline: 8px; }
+#user-billing th, #team-billing th { white-space: normal; }
 .billing-month { white-space: nowrap; }
+.billing-note-ref { margin-inline-start: .2em; line-height: 0; }
+.billing-note-ref a { color: var(--accent); }
+.billing-notes { color: var(--muted); font-size: var(--text-detail); list-style: none; padding: 0; }
+.billing-team-controls { margin-top: .5em; }
+.billing-team-controls label { font-weight: 600; }
+.billing-filter-status { color: var(--muted); font-size: var(--text-detail); }
+[hidden] { display: none !important; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .heatmap { background-color: rgba(9, 105, 218, var(--heat-alpha, 0)); }
 .dimension-key { display: inline-block; width: .8em; height: .8em; margin-right: .4em; border: 1px solid var(--border); border-radius: 2px; vertical-align: middle; }
@@ -2091,11 +2135,60 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
         const number = Number(value);
         return Number.isFinite(number) ? number : null;
     };
+    const cellValue = (cell) => cell?.dataset.sortValue ?? cell?.textContent ?? "";
     document.querySelectorAll("table").forEach((table) => {
         const body = table.tBodies[0];
         if (!body) return;
         const rows = Array.from(body.rows);
         rows.forEach((row, index) => { row.dataset.originalIndex = String(index); });
+        const originalRows = rows.slice();
+        const teamSelect = table.closest(".table-details")?.querySelector("#user-billing-team");
+        const updateHeatmap = () => {
+            const heatColumns = new Map();
+            Array.from(body.rows).forEach((row) => Array.from(row.cells).forEach((cell, column) => {
+                if (!cell.classList.contains("heatmap")) return;
+                cell.style.removeProperty("--heat-alpha");
+                if (row.hidden) return;
+                const value = parseNumber(cellValue(cell));
+                if (value === null) return;
+                if (!heatColumns.has(column)) heatColumns.set(column, []);
+                heatColumns.get(column).push({ cell, value });
+            }));
+            heatColumns.forEach((cells) => {
+                let low = Infinity;
+                let high = -Infinity;
+                cells.forEach((item) => {
+                    low = Math.min(low, item.value);
+                    high = Math.max(high, item.value);
+                });
+                if (high <= 0) return;
+                cells.forEach((item) => {
+                    const intensity = high === low ? 0.5 : (item.value - low) / (high - low);
+                    item.cell.style.setProperty("--heat-alpha", String(0.03 + intensity * 0.15));
+                });
+            });
+        };
+        const applyTeamFilter = () => {
+            const selectedTeam = teamSelect.value;
+            const matching = originalRows.filter((row) => {
+                const teams = (row.dataset.billingTeams ?? "").trim().split(/\s+/).filter(Boolean);
+                return selectedTeam === "" || (selectedTeam === "none" ? teams.length === 0 : teams.includes(selectedTeam));
+            });
+            const top = Number(table.dataset.billingTop);
+            const visible = new Set(top > 0 ? matching.slice(0, top) : matching);
+            const ranks = new Map();
+            matching.forEach((row, index) => { if (visible.has(row)) ranks.set(row, index + 1); });
+            rows.forEach((row) => {
+                row.hidden = !visible.has(row);
+                if (!row.hidden) row.cells[0].textContent = String(ranks.get(row));
+                body.appendChild(row);
+            });
+            const status = table.closest(".table-details").querySelector(".billing-filter-status");
+            status.textContent = matching.length === 0 ? "No users match the selected team." :
+                "Showing " + visible.size + " of " + matching.length + " matching users." +
+                (matching.length > visible.size ? " " + (matching.length - visible.size) + " omitted by --top." : "");
+            updateHeatmap();
+        };
         Array.from(table.tHead.rows[0].cells).forEach((header, column) => {
             const button = header.querySelector("button");
             if (!button) return;
@@ -2105,8 +2198,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
                 header.setAttribute("aria-sort", direction);
                 const numeric = header.classList.contains("num");
                 rows.sort((left, right) => {
-                    const aText = left.cells[column]?.textContent ?? "";
-                    const bText = right.cells[column]?.textContent ?? "";
+                    const aText = cellValue(left.cells[column]);
+                    const bText = cellValue(right.cells[column]);
                     const a = numeric ? parseNumber(aText) : aText.trim().toLocaleLowerCase();
                     const b = numeric ? parseNumber(bText) : bText.trim().toLocaleLowerCase();
                     if (a === null) return b === null ? Number(left.dataset.originalIndex) - Number(right.dataset.originalIndex) : 1;
@@ -2115,30 +2208,21 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
                     if (compared === 0) return Number(left.dataset.originalIndex) - Number(right.dataset.originalIndex);
                     return compared * (direction === "ascending" ? 1 : -1);
                 });
-                rows.forEach((row) => body.appendChild(row));
+                if (teamSelect) {
+                    applyTeamFilter();
+                } else {
+                    rows.forEach((row) => body.appendChild(row));
+                }
             });
         });
-        const heatColumns = new Map();
-        Array.from(body.rows).forEach((row) => Array.from(row.cells).forEach((cell, column) => {
-            if (!cell.classList.contains("heatmap")) return;
-            const value = parseNumber(cell.textContent ?? "");
-            if (value === null) return;
-            if (!heatColumns.has(column)) heatColumns.set(column, []);
-            heatColumns.get(column).push({ cell, value });
-        }));
-        heatColumns.forEach((cells) => {
-            let low = Infinity;
-            let high = -Infinity;
-            cells.forEach((item) => {
-                low = Math.min(low, item.value);
-                high = Math.max(high, item.value);
-            });
-            if (high <= 0) return;
-            cells.forEach((item) => {
-                const intensity = high === low ? 0.5 : (item.value - low) / (high - low);
-                item.cell.style.setProperty("--heat-alpha", String(0.03 + intensity * 0.15));
-            });
-        });
+        if (teamSelect) {
+            originalRows.forEach((row) => { row.cells[0].dataset.sortValue = cellValue(row.cells[0]); });
+            teamSelect.closest(".billing-team-controls").hidden = false;
+            teamSelect.addEventListener("change", applyTeamFilter);
+            applyTeamFilter();
+        } else {
+            updateHeatmap();
+        }
     });
     document.documentElement.classList.add("js-enabled");
 })();
@@ -2218,7 +2302,7 @@ func copilotMetricsHTMLHeatmapColumn(section copilotmetrics.Section, column int)
 	if section == copilotmetrics.SectionKPI && column == 1 {
 		return false
 	}
-	return section != copilotmetrics.SectionUser && section != copilotMetricsUserBillingSectionID || column != 0
+	return section != copilotmetrics.SectionUser && section != copilotMetricsUserBillingSectionID && section != copilotMetricsTeamBillingSectionID || column != 0
 }
 
 func copilotMetricsHTMLNumericColumn(section copilotmetrics.Section, column int) bool {

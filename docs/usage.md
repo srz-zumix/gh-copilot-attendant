@@ -845,7 +845,8 @@ gh copilot-attendant metrics report \
   [--allow-public] [--billing-enterprise <slug>] \
   [--create-issue | --issue <number> | --pages] \
   [--day <YYYY-MM-DD> | --since <time> [--until <time>]] \
-  [--format <md|html>]... [--include-user-billing] [--label <label>]... \
+  [--format <md|html>]... [--include-team-billing] [--include-user-billing] \
+  [--label <label>]... \
   [--output-dir <dir>] [--repo [HOST/]OWNER/REPO | -R [HOST/]OWNER/REPO] \
   [--rich] [--section <section>]... [--strict] [--title <title>] [--top <n>]
 ```
@@ -877,8 +878,9 @@ Exactly one of `--org` or `--enterprise` is required.
   `false`). Publishing to a public repository fails without it.
 - `--billing-enterprise`: read per-user billing from the owning enterprise
   instead of the organization (optional; no override by default).
-  Requires `--org`, `--include-user-billing`, and `--section user` or
-  `--section all`. Use just the slug from `/enterprises/<slug>`; it uses the
+  Requires `--org` and either `--include-user-billing` with `--section user`
+  or `--section all`, or `--include-team-billing` with `--section team`
+  or `--section all`. Use just the slug from `/enterprises/<slug>`; it uses the
   same GitHub host and authentication as `--org`. Net charges are
   enterprise-wide and can include usage from other organizations. Budgets are
   also from the enterprise. The metrics and the list of users shown stay
@@ -906,6 +908,48 @@ Exactly one of `--org` or `--enterprise` is required.
   and then restores their screen state. May be repeated or comma separated.
   Multiple formats require `--output-dir`, `--create-issue`, or `--issue`;
   with `--pages`, they require `--output-dir`.
+- `--include-team-billing`: add a separate "By team (billing)" table
+  (optional, default `false`, not repeatable). Requires `--org` and
+  `--section team` or `--section all`; cannot use enterprise-scoped metrics.
+  It independently enables user billing collection without displaying the user
+  billing table. Add `--include-user-billing` to display both. Each user and
+  month is billed only once during collection when both tables are enabled.
+  The billing months and enterprise override follow the user billing rules.
+  Teams and memberships are fetched at execution time from the organization,
+  including inherited memberships returned by GitHub, not historical billing
+  months or daily usage memberships. Only teams visible to the caller are
+  included; team or member API errors abort the report rather than silently
+  treating users as unassigned. Requires permission to list those teams and
+  their members. Confirmed organization accounts are excluded from billing.
+  Members counts distinct users included in the report, before `--top`, not
+  the full team roster. Every member's full monthly gross/net charges and
+  current personal budget count in every current team they belong to; amounts,
+  budgets, and member counts overlap across teams. The budget sum is not a
+  configured team budget. Each month's usage percentage is
+  `100 * summed gross / summed personal budgets`. Percentages based on unknown
+  budget SKUs are estimates. Missing gross amounts or budgets make the percentage
+  `n/a`, as does a nonpositive budget sum. Available amounts are shown as
+  partial subtotals when any member lacks that value; an empty successful
+  usage response is missing, not zero. All-missing values are `n/a` and
+  explicit zeros remain `$0.00`. A partial status means at least one member has
+  incomplete billing data. Numbered notes below the table explain partial
+  amounts and statuses, unknown budget SKUs, and estimated percentages.
+  `No visible team` groups report users without a membership in the visible
+  teams; it does not prove they have no team.
+  The initial order and `--top` use the first month's net subtotal, after all
+  report users have been aggregated. The existing daily "By team" usage
+  section is unchanged. With no flag, no current-membership API calls are made.
+  With `--include-user-billing` and the user section also selected, HTML adds
+  a single-team selector to "By user (billing)". It uses the same current
+  visible memberships and offers All teams and No visible team. Multi-team
+  users appear under each of their teams. Filtering runs before selecting
+  `--top` users by the first month's net amount; sorting reorders the selected
+  users without changing that selection. Teams remain selectable even if
+  `--top` omits them from the team billing table. The displayed rank and
+  heatmap reflect the visible users; a status reports matches and omissions.
+  Requires JavaScript. Without it, the initial all-teams top is shown and
+  the selector is hidden. Markdown remains static. The HTML embeds all report
+  users' billing rows for filtering: `--top` is not a privacy boundary.
 - `--include-user-billing`: add a "By user (billing)" table with `--section user`
   or `--section all` (optional, default `false`). It shows gross (before
   discounts) and net (after discounts) AI credit amounts in USD for the
@@ -917,12 +961,14 @@ Exactly one of `--org` or `--enterprise` is required.
   first month's net amount. For Enterprise billing, users without a visible
   individual AI credit budget get a separate effective budget lookup. That
   amount can come from an inherited limit. If its product cannot be verified,
-  it is marked `effective; SKU unknown`; a known non-AI credit budget is not
-  shown. Budget usage is `100 * gross amount / current budget` for each
+  a note marks it as an effective budget with an unknown SKU. A known
+  non-AI credit budget is not shown. Budget usage is
+  `100 * gross amount / current budget` for each
   displayed month, including past months. It is not GitHub's AI credit usage
-  meter. Percentages based on an unknown SKU are labeled `estimate`. A missing
-  gross amount or a missing or nonpositive budget produces `n/a`. Budgets are
-  not historical limits or included allowances. A reported zero amount is
+  meter. Numbered notes below the table explain partial statuses, unknown
+  budget SKUs, and estimated percentages. A missing gross amount or a missing
+  or nonpositive budget produces `n/a`. Budgets are not historical limits or
+  included allowances. A reported zero amount is
   shown as `$0.00`; an empty usage result is not a failed request. Billing
   access is separate from usage metrics access. If either API fails, the
   report keeps available values and writes a warning to stderr.

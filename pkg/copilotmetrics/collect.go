@@ -81,8 +81,9 @@ type UserBillingMonth struct {
 
 // CollectOptions controls which reports are collected.
 type CollectOptions struct {
-	Sections SectionSet
-	Period   Period
+	Sections           SectionSet
+	Period             Period
+	IncludeTeamBilling bool
 	// IncludeIDEActiveUsers fetches user reports only to aggregate IDE-specific active-user counts.
 	IncludeIDEActiveUsers bool
 	// Strict fails collection when any selected report is missing or has a mismatched window.
@@ -102,9 +103,11 @@ type Dataset struct {
 	Users        []UserDay
 	Repositories []*github.CopilotRepositoryDailyMetrics
 	UserTeams    []*github.CopilotUserTeamsDailyMetrics
-	UserBillings []UserBillingInfo // per-user billing data when IncludeUserBilling is set
+	UserBillings []UserBillingInfo // per-user billing data when user or team billing is enabled
 	// BillingEnterprise is the override slug for an organization report, when set.
-	BillingEnterprise string
+	BillingEnterprise      string
+	CurrentBillingTeams    []BillingTeam
+	TeamBillingRetrievedAt time.Time
 	// Missing lists the days without a report per family.
 	Missing  map[Family][]string
 	Warnings []string
@@ -276,7 +279,7 @@ func Collect(ctx context.Context, f Fetcher, opts CollectOptions) (*Dataset, err
 			return nil, fmt.Errorf("reports are missing: %s", describeMissing(ds.Missing))
 		}
 	}
-	if sections.Has(SectionUser) {
+	if sections.Has(SectionUser) || opts.IncludeTeamBilling {
 		if err := classifyUserReportAccounts(ctx, f, ds, opts.Concurrency, progress); err != nil {
 			return nil, fmt.Errorf("classify user report accounts: %w", err)
 		}

@@ -35,6 +35,7 @@ func NewReportCmd() *cobra.Command {
 	var allowPublic bool
 	var pages bool
 	var includeUserBilling bool
+	var includeTeamBilling bool
 	var billingEnterprise string
 
 	cmd := &cobra.Command{
@@ -64,6 +65,13 @@ marked SKU unknown and its percentages are marked as estimates. With --org,
 Charges and budgets come from that enterprise, and charges can include
 usage from other organizations. The usage metrics and list of users remain
 organization-scoped. Billing API failures are reported on stderr.
+--include-team-billing adds a separate team billing table with --section team or all
+for organization metrics. It uses current visible team memberships, attributing each
+user's full charges and personal budget to every team they belong to. Team totals
+can overlap; summed personal budgets are not team budgets.
+With both billing flags, HTML can filter user billing by current team before --top.
+This requires JavaScript and embeds all report users' billing data in HTML;
+--top is not a privacy boundary. Markdown stays static.
 Active-user metrics are never summed across days, counters
 are summed, and rates are derived from the summed values. Values missing from the reports
 are shown as n/a. Days without a report are listed in the summary; --strict fails instead.
@@ -143,7 +151,7 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 			if cmd.Flags().Changed("billing-enterprise") {
 				billingOverride = &billingEnterprise
 			}
-			billingSource, err := copilotmetrics.ResolveUserBillingSource(source, sectionSet, includeUserBilling, billingOverride)
+			billingSource, err := copilotmetrics.ResolveBillingSource(source, sectionSet, includeUserBilling, includeTeamBilling, billingOverride)
 			if err != nil {
 				return fmt.Errorf("validate billing options: %w", err)
 			}
@@ -189,6 +197,7 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 				IncludeIDEActiveUsers: rich && sectionSet.Has(copilotmetrics.SectionIDE),
 				Strict:                strict,
 				Progress:              stderr,
+				IncludeTeamBilling:    includeTeamBilling,
 			})
 			if err != nil {
 				return fmt.Errorf("collect usage metrics of %s: %w", source, err)
@@ -201,6 +210,11 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 				if err := copilotmetrics.CollectUserBillings(ctx, dataset, billing, *billingSource, stderr); err != nil {
 					return fmt.Errorf("collect user billing information for %s: %w", source, err)
 				}
+				if includeTeamBilling {
+					if err := copilotmetrics.CollectTeamBillingMemberships(ctx, dataset, copilotmetrics.NewGitHubFetcher(sourceClient, source), stderr); err != nil {
+						return fmt.Errorf("collect current team billing memberships for %s: %w", source, err)
+					}
+				}
 			}
 
 			summary := copilotmetrics.BuildSummary(dataset, copilotmetrics.SummaryOptions{
@@ -209,7 +223,8 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 				Top:                top,
 				GeneratedAt:        time.Now(),
 				IncludeRichMetrics: rich,
-				IncludeUserBilling: billingSource != nil,
+				IncludeUserBilling: includeUserBilling && billingSource != nil,
+				IncludeTeamBilling: includeTeamBilling,
 			})
 			reports := map[copilotmetrics.Format]string{}
 			var artifacts []copilotmetrics.Artifact
@@ -288,12 +303,13 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 
 	f := cmd.Flags()
 	f.BoolVar(&allowPublic, "allow-public", false, "allow publishing to a public repository")
-	f.StringVar(&billingEnterprise, "billing-enterprise", "", "owning enterprise slug for enterprise-wide per-user billing; requires --org, --include-user-billing, and --section user or all")
+	f.StringVar(&billingEnterprise, "billing-enterprise", "", "owning enterprise slug for enterprise-wide billing; requires --org and user or team billing opt-in")
 	f.BoolVar(&createIssue, "create-issue", false, "create an issue and attach the rendered reports as issue artifacts")
 	f.StringVar(&day, "day", "", "report a single day (YYYY-MM-DD) from its 1-day report")
 	f.StringVar(&enterprise, "enterprise", "", "enterprise to report on, as [HOST/]ENTERPRISE")
 	f.StringSliceVar(&formats, "format", nil, "output format: md or html (default md); may be repeated or comma separated")
 	f.BoolVar(&includeUserBilling, "include-user-billing", false, "fetch per-user AI credit charges and budgets with --section user or --section all")
+	f.BoolVar(&includeTeamBilling, "include-team-billing", false, "aggregate user billing by current organization teams with --section team or --section all")
 	f.IntVar(&issue, "issue", 0, "attach the rendered reports as artifacts to this existing issue number")
 	f.StringSliceVar(&labels, "label", nil, "label to add to the created issue; may be repeated; requires --create-issue")
 	f.StringVar(&org, "org", "", "organization to report on, as [HOST/]ORG")

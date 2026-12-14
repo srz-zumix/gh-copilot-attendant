@@ -233,10 +233,11 @@ current per-user budgets in USD. When the last report day is in a different
 month, both amounts are shown for that month too; an asterisk marks a
 month-to-date column. For Enterprise billing,
 users without a visible individual AI credit budget get an effective budget
-lookup, which can return an inherited limit. The table marks effective amounts
-whose product cannot be verified as `SKU unknown`. For each displayed month,
+lookup, which can return an inherited limit. Numbered notes below billing
+tables explain partial data, effective budgets with an unknown SKU, and
+estimated percentages. For each displayed month,
 budget usage compares gross USD with the current budget, not the Web usage
-meter. Percentages with an unknown budget SKU are marked `estimate`. Missing
+meter. Percentages with an unknown budget SKU are estimates. Missing
 gross amounts and missing or nonpositive budgets yield `n/a`.
 A reported zero is `$0.00`; empty usage is `no_usage`. Billing API failures
 warn on stderr without discarding data from the other billing endpoint.
@@ -246,6 +247,33 @@ It uses the same host and keeps the metrics and user list organization-scoped.
 Charges and budgets are from the enterprise, and charges can include usage
 from other organizations. Use the slug, not a URL or ID. Enterprise billing
 access is required.
+`--include-team-billing` optionally adds a separate By team (billing) table
+with organization metrics and `--section team` or `--section all`; it is not
+supported with `--enterprise` metrics. User billing display remains independently
+optional. The enterprise billing override also works with team billing.
+It fetches current visible organization teams and members, including inherited
+memberships returned by GitHub, not historical memberships. Confirmed
+organization accounts are excluded from billing. Each report user's full
+monthly gross/net and current personal budget count in every team they belong
+to; totals and member counts overlap. Members counts report users, not the
+whole roster. Budgets sum personal budgets, not team budgets. Percentages
+compare summed gross with summed personal budgets and require complete
+coverage and a positive budget sum; unknown SKUs produce estimates. Partial
+values show known subtotals, all missing values are `n/a`, and empty usage is
+missing rather than zero. No visible team does not prove no membership in
+inaccessible teams. Team/member API errors abort the report. Both billing
+tables share per-user/month collection; `--top` applies after team aggregation
+by first-month net subtotal. Without the flag, no current membership requests
+are made, and the existing daily By team usage section is unchanged.
+With both billing flags and the team and user sections, HTML offers a
+single-team filter on By user (billing), including All teams and No visible
+team. It uses current visible memberships; multi-team users match each team.
+The filter selects users before the first-month Net `--top`, then column
+sorting reorders that selection. Teams are not limited by the team table's
+`--top`. Visible ranks, match counts, and heatmaps update. JavaScript is
+required; without it the selector is hidden and the initial all-teams top
+remains. Markdown is unchanged. HTML embeds all billing rows for filtering,
+so `--top` is not a privacy boundary.
 Model usage per chat
 mode and Model usage per language detail tables are present in Markdown and
 HTML without requiring `--rich`. They list every reported model/chat-mode or
