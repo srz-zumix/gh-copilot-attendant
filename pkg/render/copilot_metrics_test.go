@@ -238,6 +238,15 @@ func TestRenderCopilotMetricsTeamBilling(t *testing.T) {
 		assert.Contains(t, out, `<th scope="col" class="num heatmap" aria-sort="none"><button class="sort-button" type="button">Usage % <span class="billing-month">2031-05*</span></button></th>`)
 		assert.Contains(t, out, "Charges are enterprise-wide (fixture-ent)")
 		assert.Contains(t, out, ".billing-month { white-space: nowrap; }")
+		if rich {
+			assert.Contains(t, out, `<figcaption>AI credit charges by team: 2031-04-01 through 2031-04-30</figcaption>`)
+			assert.Contains(t, out, `<figcaption>AI credit charges by team: 2031-05-01 through 2031-05-10 (month to date)</figcaption>`)
+			assert.Contains(t, out, "Gross: $30.00 (partial)")
+			assert.Contains(t, out, "Net: $0.00")
+			assert.Contains(t, out, `<summary>Chart values</summary>`)
+		} else {
+			assert.NotContains(t, out, "AI credit charges by team:")
+		}
 	}
 	ds.UserBillings[1].SpendingLimit = new(30.0)
 	ds.UserBillings[1].GrossAmount = new(0.0)
@@ -256,6 +265,11 @@ func TestRenderCopilotMetricsTeamBilling(t *testing.T) {
 	out, err := RenderCopilotMetricsHTML(s)
 	require.NoError(t, err)
 	assert.Contains(t, out, "2 more row(s) omitted by --top.")
+	out, err = RenderCopilotMetricsHTMLWithOptions(s, CopilotMetricsReportOptions{Rich: true})
+	require.NoError(t, err)
+	assert.Contains(t, out, `<figcaption>AI credit charges by team:`)
+	assert.NotContains(t, out, "fixture-beta")
+	assert.NotContains(t, out, "fixture-zero")
 	ds.UserBillings[0].EndMonth, ds.UserBillings[1].EndMonth, ds.UserBillings[2].EndMonth = nil, nil, nil
 	ds.UserBillings[0].GrossAmount = nil
 	ds.UserBillings[0].SpendingLimit = nil

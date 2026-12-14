@@ -265,6 +265,10 @@ inaccessible teams. Team/member API errors abort the report. Both billing
 tables share per-user/month collection; `--top` applies after team aggregation
 by first-month net subtotal. Without the flag, no current membership requests
 are made, and the existing daily By team usage section is unchanged.
+Rich HTML adds monthly horizontal Gross and Net charts to By team (billing).
+They use a shared USD scale and the same teams and order as the table after
+`--top`. Missing values remain `n/a`; partial subtotals and month-to-date
+periods are marked separately. Markdown and non-rich HTML omit the charts.
 With both billing flags and the team and user sections, HTML offers a
 single-team filter on By user (billing), including All teams and No visible
 team. It uses current visible memberships; multi-team users match each team.

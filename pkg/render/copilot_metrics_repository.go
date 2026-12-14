@@ -239,6 +239,10 @@ func copilotMetricsOpenRepositoryChart(b *strings.Builder, title string, rows in
 	if maxValue <= 0 {
 		maxValue = 1
 	}
+	return copilotMetricsOpenHorizontalChart(b, title, rows, rowHeight, 0, float64(maxValue), formatCopilotMetricsAxisValue)
+}
+
+func copilotMetricsOpenHorizontalChart(b *strings.Builder, title string, rows int, rowHeight, low, high float64, label func(float64) string) float64 {
 	plotWidth := copilotMetricsRepositoryChartWidth - copilotMetricsRepositoryChartLeft - copilotMetricsRepositoryChartRight
 	plotHeight := rowHeight * float64(rows)
 	height := copilotMetricsRepositoryChartTop + plotHeight + copilotMetricsRepositoryChartBottom
@@ -246,11 +250,11 @@ func copilotMetricsOpenRepositoryChart(b *strings.Builder, title string, rows in
 		copilotMetricsRepositoryChartWidth, height, template.HTMLEscapeString(title))
 	for _, fraction := range []float64{0, .5, 1} {
 		x := copilotMetricsRepositoryChartLeft + plotWidth*fraction
-		value := float64(maxValue) * fraction
+		value := low + (high-low)*fraction
 		fmt.Fprintf(b, `<line class="grid" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`,
 			x, copilotMetricsRepositoryChartTop-3, x, copilotMetricsRepositoryChartTop+plotHeight)
 		fmt.Fprintf(b, `<text class="axis" x="%.1f" y="%.1f" text-anchor="middle">%s</text>`,
-			x, height-5, formatCopilotMetricsAxisValue(value))
+			x, height-5, label(value))
 	}
-	return plotWidth / float64(maxValue)
+	return plotWidth / (high - low)
 }
