@@ -1,7 +1,9 @@
 package render
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,8 @@ import (
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/sessionstats"
 	"github.com/srz-zumix/go-gh-extension/pkg/copilotext"
 	sharedrender "github.com/srz-zumix/go-gh-extension/pkg/render"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func sampleSessionStats() *sessionstats.Stats {
@@ -82,6 +86,15 @@ func TestRenderCopilotSessionStatsTable(t *testing.T) {
 			t.Errorf("formatFusionAIU(%v, %d, %d) = %q, want %q", test.value, test.recorded, test.total, got, test.want)
 		}
 	}
+}
+
+func TestRenderCopilotSessionStatsMarkdown(t *testing.T) {
+	var out bytes.Buffer
+	r := NewOutputRenderer(sharedrender.RendererOptions{Format: sharedrender.FormatMarkdown}, &out, io.Discard)
+	require.NoError(t, RenderCopilotSessionStats(r, sampleSessionStats()))
+	assert.Regexp(t, `(?m)^HOOK_TOOL\n\n\| +TOOL +\| +INVOCATIONS +\|\n\|[-:| ]+\|$`, out.String())
+	assert.Regexp(t, `(?m)^FUSION_PHASE\n\n\| +PATTERN +\| +PHASE +\|[^\n]+\n\|[-:| ]+\|$`, out.String())
+	assert.Regexp(t, `(?m)^\| +cascade +\| +judge +\|[^\n]+model-a[^\n]+\|$`, out.String())
 }
 
 func TestRenderCopilotSessionStatsJSON(t *testing.T) {

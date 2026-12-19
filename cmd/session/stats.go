@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	localrender "github.com/srz-zumix/gh-copilot-attendant/pkg/render"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/sessionstats"
+	"github.com/srz-zumix/go-gh-extension/pkg/cmdflags"
 	"github.com/srz-zumix/go-gh-extension/pkg/copilotext"
 	"github.com/srz-zumix/go-gh-extension/pkg/parser"
 	"github.com/srz-zumix/go-gh-extension/pkg/render"
@@ -35,7 +36,7 @@ func NewStatsCmd() *cobra.Command {
 	var urls []string
 	var includeDailyUsage bool
 	var top int
-	var exporter cmdutil.Exporter
+	var output render.RendererOptions
 
 	cmd := &cobra.Command{
 		Use:   "stats",
@@ -195,7 +196,7 @@ to usage in UsageAgentModes.`,
 				return fmt.Errorf("collect session stats: %w", err)
 			}
 
-			r := render.NewRenderer(render.RendererOptions{Exporter: exporter})
+			r := render.NewRenderer(output)
 			if err := localrender.RenderCopilotSessionStats(r, stats); err != nil {
 				return fmt.Errorf("render session stats: %w", err)
 			}
@@ -226,7 +227,7 @@ to usage in UsageAgentModes.`,
 	f.IntVar(&top, "top", 10, "keep only the top N entries per statistic (0 keeps every entry)")
 	cmd.MarkFlagsMutuallyExclusive("all", "cwd", "worktree")
 	cmd.MarkFlagsMutuallyExclusive("since", "period")
-	cmdutil.AddFormatFlags(cmd, &exporter)
+	cmdflags.AddFormatFlags(cmd, &output, "", []string{render.FormatMarkdown})
 
 	return cmd
 }

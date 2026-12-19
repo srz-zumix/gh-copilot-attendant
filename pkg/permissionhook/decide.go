@@ -26,6 +26,31 @@ type Decision struct {
 	Message  string   `json:"message,omitempty"`
 }
 
+type decisionEvaluation struct {
+	decision Decision
+	reason   string
+}
+
+const (
+	decisionReasonAllowMatched         = "allow_rule_matched"
+	decisionReasonDenyMatched          = "deny_rule_matched"
+	decisionReasonNoMatchingRule       = "no_matching_rule"
+	decisionReasonUnsupportedInput     = "unsupported_input"
+	decisionReasonUnsupportedSyntax    = "unsupported_syntax"
+	decisionReasonOutsideScope         = "outside_scope_or_unresolvable"
+	decisionReasonSandboxBypass        = "sandbox_bypass"
+	decisionReasonEvaluationIncomplete = "evaluation_incomplete"
+	decisionReasonUnknown              = "unknown"
+)
+
+func noDecision(reason string) decisionEvaluation {
+	return decisionEvaluation{reason: reason}
+}
+
+func allowDecision() decisionEvaluation {
+	return decisionEvaluation{decision: Decision{Behavior: BehaviorAllow}}
+}
+
 // shellTools are tool names whose command line is subject to command rules.
 // Only bash is parsed; other shells never receive an allow decision.
 var shellTools = map[string]bool{"bash": true, "powershell": true}
@@ -35,8 +60,15 @@ var shellTools = map[string]bool{"bash": true, "powershell": true}
 // command in the parsed command line matches an allow rule or preset; tool rules
 // never approve shell tools wholesale.
 func Decide(cfg *Config, req *Request) Decision {
-	if cfg == nil || req == nil || req.ToolName == "" {
-		return Decision{}
+	return evaluatePermissionRequest(cfg, req).decision
+}
+
+func evaluatePermissionRequest(cfg *Config, req *Request) decisionEvaluation {
+	if cfg == nil || req == nil {
+		return noDecision(decisionReasonUnsupportedInput)
+	}
+	if req.ToolName == "" {
+		return noDecision(decisionReasonUnsupportedInput)
 	}
 	rules := cfg.Hooks.PermissionRequest
 
@@ -45,36 +77,46 @@ func Decide(cfg *Config, req *Request) Decision {
 	}
 
 	if req.OpaqueInput {
-		return Decision{}
+		return noDecision(decisionReasonUnsupportedInput)
 	}
 	if shellTools[req.ToolName] {
 		return decideShell(rules, req)
 	}
 
 	if req.SandboxBypass {
-		return Decision{}
+		return noDecision(decisionReasonSandboxBypass)
 	}
 	if _, ok := matchToolRules(rules.Allow.Tools, req.ToolName); ok {
-		return Decision{Behavior: BehaviorAllow}
+		return allowDecision()
 	}
 	return decideScopedTools(rules.Allow.ScopedTools, req)
 }
 
 // DecidePreToolUse evaluates scoped tool rules before a tool executes.
 func DecidePreToolUse(cfg *Config, req *Request) Decision {
-	if cfg == nil || req == nil || !isPreToolUseSupported(req.ToolName) {
-		return Decision{}
+	return evaluatePreToolUse(cfg, req).decision
+}
+
+func evaluatePreToolUse(cfg *Config, req *Request) decisionEvaluation {
+	if cfg == nil || req == nil || req.ToolName == "" {
+		return noDecision(decisionReasonUnsupportedInput)
+	}
+	if !isPreToolUseSupported(req.ToolName) {
+		return noDecision(decisionReasonNoMatchingRule)
 	}
 	rules := cfg.Hooks.PermissionRequest
 	if pattern, ok := matchToolRules(rules.Deny.Tools, req.ToolName); ok {
 		return denyDecision(fmt.Sprintf("tool %q matches deny rule %q", req.ToolName, pattern))
 	}
 	if req.OpaqueInput || req.SandboxBypass {
-		return Decision{}
+		if req.SandboxBypass {
+			return noDecision(decisionReasonSandboxBypass)
+		}
+		return noDecision(decisionReasonUnsupportedInput)
 	}
 	if req.ToolName == "list_repositories" && len(req.Arguments) == 0 {
 		if _, ok := matchToolRules(rules.Allow.Tools, req.ToolName); ok {
-			return Decision{Behavior: BehaviorAllow}
+			return allowDecision()
 		}
 	}
 	return decideScopedTools(rules.Allow.ScopedTools, req)
@@ -82,25 +124,29 @@ func DecidePreToolUse(cfg *Config, req *Request) Decision {
 
 // DecideAllRulesPreToolUse evaluates all rules before a tool executes.
 func DecideAllRulesPreToolUse(cfg *Config, req *Request) Decision {
+	return evaluateAllRulesPreToolUse(cfg, req).decision
+}
+
+func evaluateAllRulesPreToolUse(cfg *Config, req *Request) decisionEvaluation {
 	if cfg == nil || req == nil {
-		return Decision{}
+		return noDecision(decisionReasonUnsupportedInput)
 	}
 	if req.ToolName == "list_repositories" && (req.OpaqueInput || len(req.Arguments) != 0) {
 		if pattern, ok := matchToolRules(cfg.Hooks.PermissionRequest.Deny.Tools, req.ToolName); ok {
 			return denyDecision(fmt.Sprintf("tool %q matches deny rule %q", req.ToolName, pattern))
 		}
-		return Decision{}
+		return noDecision(decisionReasonNoMatchingRule)
 	}
-	return Decide(cfg, req)
+	return evaluatePermissionRequest(cfg, req)
 }
 
-func decideShell(rules PermissionRequestConfig, req *Request) Decision {
+func decideShell(rules PermissionRequestConfig, req *Request) decisionEvaluation {
 	if req.ToolName != "bash" || req.Command == "" {
-		return Decision{}
+		return noDecision(decisionReasonUnsupportedInput)
 	}
 	parsed, err := parseBashCommandDetails(req.Command)
 	if err != nil {
-		return Decision{}
+		return noDecision(decisionReasonUnsupportedSyntax)
 	}
 	segments := parsed.segments
 	argvs := make([][]string, len(segments))
@@ -129,12 +175,12 @@ func decideShell(rules PermissionRequestConfig, req *Request) Decision {
 	if hasAssignments {
 		for i := range segments {
 			if dynamicAssignmentMayMatchDeny(rules.Deny.Commands, segments[i], normalized[i]) {
-				return Decision{}
+				return noDecision(decisionReasonEvaluationIncomplete)
 			}
 		}
 	}
 	if req.SandboxBypass {
-		return Decision{}
+		return noDecision(decisionReasonSandboxBypass)
 	}
 	priorDisplayOnly := true
 	displayPathUsed := false
@@ -143,7 +189,7 @@ func decideShell(rules PermissionRequestConfig, req *Request) Decision {
 		command := argvs[i]
 		if hasAssignments {
 			if len(normalized[i]) == 0 {
-				return Decision{}
+				return noDecision(decisionReasonUnsupportedInput)
 			}
 			command = normalized[i]
 		}
@@ -154,7 +200,7 @@ func decideShell(rules PermissionRequestConfig, req *Request) Decision {
 			ghRead = ghReadCommandAllowed(command, rules.EnvironmentAssignments, assignmentsForSegment(segments[i]))
 		}
 		if hasAssignments && isGH && !ghRead {
-			return Decision{}
+			return noDecision(decisionReasonNoMatchingRule)
 		}
 		_, commandAllowed := matchCommandRules(rules.Allow.Commands, command)
 		gitRead := rules.Allow.GitRead && gitReadCommandAllowed(command)
@@ -166,7 +212,7 @@ func decideShell(rules PermissionRequestConfig, req *Request) Decision {
 		}
 		if !allowedByRuleOrPreset {
 			if !displayAllowed || parsed.hasRedirect || (displayUsesPath && !priorDisplayOnly) {
-				return Decision{}
+				return noDecision(decisionReasonNoMatchingRule)
 			}
 			displayPathUsed = displayPathUsed || displayUsesPath
 		}
@@ -175,15 +221,15 @@ func decideShell(rules PermissionRequestConfig, req *Request) Decision {
 		if hasAssignments {
 			for _, word := range segments[i] {
 				if word.assignment != nil && !rules.EnvironmentAssignments.allows(word.assignment.name) {
-					return Decision{}
+					return noDecision(decisionReasonUnsupportedInput)
 				}
 			}
 		}
 	}
 	if (parsed.hasBackground || parsed.hasPipe) && displayPathUsed && !allDisplay {
-		return Decision{}
+		return noDecision(decisionReasonNoMatchingRule)
 	}
-	return Decision{Behavior: BehaviorAllow}
+	return allowDecision()
 }
 
 func assignmentsForSegment(segment []bashWord) []*bashAssignment {
@@ -242,8 +288,14 @@ func dynamicAssignmentMayMatchDeny(rules []string, segment []bashWord, normalize
 	return false
 }
 
-func denyDecision(reason string) Decision {
-	return Decision{Behavior: BehaviorDeny, Message: "Denied by gh-copilot-attendant: " + reason}
+func denyDecision(reason string) decisionEvaluation {
+	return decisionEvaluation{
+		decision: Decision{
+			Behavior: BehaviorDeny,
+			Message:  "Denied by gh-copilot-attendant: " + reason,
+		},
+		reason: decisionReasonDenyMatched,
+	}
 }
 
 // WriteDecision writes a decision or an evaluation warning. Unmatched calls produce

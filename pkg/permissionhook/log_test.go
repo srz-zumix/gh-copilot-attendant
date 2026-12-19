@@ -55,6 +55,7 @@ func TestHookLogging(t *testing.T) {
 	var out bytes.Buffer
 	payload := `{"sessionId":"12345678-1234-1234-1234-123456789abc","toolName":"bash","toolInput":{"command":"git status -- synthetic-target"}}`
 	require.NoError(t, Run(strings.NewReader(payload), &out, config))
+	assert.NotContains(t, out.String(), "reason")
 	var warning bytes.Buffer
 	require.NoError(t, Run(strings.NewReader(`not json`), &warning, config))
 	assertHookWarning(t, warning.String(), "input")
@@ -76,17 +77,23 @@ func TestHookLogging(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, Run(bytes.NewReader(big), &out, config))
 	undecided := `{"toolName":"bash","toolInput":{"command":"make synthetic-undecided"}}`
+	out.Reset()
 	require.NoError(t, Run(strings.NewReader(undecided), &out, config))
+	assert.Empty(t, out.String())
 	denied := `{"toolName":"bash","toolInput":{"command":"rm synthetic-target"}}`
 	require.NoError(t, Run(strings.NewReader(denied), &out, config))
 	records = readHookRecords(t)
-	require.Len(t, records, 4)
+	require.Len(t, records, 5)
 	assert.Equal(t, "allow", records[2].Decision)
 	assert.True(t, records[2].Valid())
 	assert.True(t, records[2].TargetTruncated)
 	assert.True(t, strings.HasPrefix(records[2].Target, "git status '<"))
-	assert.Equal(t, "deny", records[3].Decision)
-	assert.Equal(t, "rm synthetic-target", records[3].Target)
+	assert.Equal(t, "none", records[3].Decision)
+	assert.Equal(t, decisionReasonNoMatchingRule, records[3].DecisionReason)
+	assert.Empty(t, records[3].Target)
+	assert.Empty(t, records[3].SessionID)
+	assert.Equal(t, "deny", records[4].Decision)
+	assert.Equal(t, "rm synthetic-target", records[4].Target)
 	path, err := HookLogPath()
 	require.NoError(t, err)
 	data, err := os.ReadFile(path)
@@ -207,15 +214,16 @@ func TestPreToolLoggingAndStatus(t *testing.T) {
 	require.NoError(t, RunPreToolUse(strings.NewReader(`not json`), &out, config))
 	assertHookWarning(t, out.String(), "input")
 	out.Reset()
-	path, err := HookLogPath()
-	require.NoError(t, err)
-	assert.NoFileExists(t, path)
-	require.NoError(t, RunPreToolUse(strings.NewReader(`{"toolName":"list_repositories"}`), &out, config))
 	records := readHookRecords(t)
 	require.Len(t, records, 1)
-	assert.Equal(t, "preToolUse", records[0].Event)
-	assert.Equal(t, "allow", records[0].Decision)
-	assert.Equal(t, "write_succeeded", records[0].Output)
+	assert.Equal(t, "none", records[0].Decision)
+	assert.Equal(t, decisionReasonNoMatchingRule, records[0].DecisionReason)
+	require.NoError(t, RunPreToolUse(strings.NewReader(`{"toolName":"list_repositories"}`), &out, config))
+	records = readHookRecords(t)
+	require.Len(t, records, 2)
+	assert.Equal(t, "preToolUse", records[1].Event)
+	assert.Equal(t, "allow", records[1].Decision)
+	assert.Equal(t, "write_succeeded", records[1].Output)
 
 	st, err := InspectHook(filepath.Join(dir, "missing-hook"), config)
 	require.NoError(t, err)
@@ -229,10 +237,10 @@ func TestPreToolLoggingAndStatus(t *testing.T) {
 	out.Reset()
 	require.NoError(t, WriteStatus(&out, st))
 	assert.Contains(t, out.String(), "Logging: stopped (config error)")
-	assert.Len(t, readHookRecords(t), 1)
+	assert.Len(t, readHookRecords(t), 2)
 }
 
-func TestAllRulesPreToolLogsOnlyDecisions(t *testing.T) {
+func TestAllRulesPreToolLogsFallthroughReasons(t *testing.T) {
 	if !loggingSupported() {
 		t.Skip("private logging is unavailable")
 	}
@@ -249,11 +257,14 @@ func TestAllRulesPreToolLogsOnlyDecisions(t *testing.T) {
 		require.NoError(t, RunAllRulesPreToolUse(strings.NewReader(input), &out, config))
 	}
 	records := readHookRecords(t)
-	require.Len(t, records, 2)
+	require.Len(t, records, 3)
 	assert.Equal(t, "preToolUse", records[0].Event)
 	assert.Equal(t, "allow", records[0].Decision)
 	assert.Equal(t, "preToolUse", records[1].Event)
 	assert.Equal(t, "deny", records[1].Decision)
+	assert.Equal(t, "preToolUse", records[2].Event)
+	assert.Equal(t, "none", records[2].Decision)
+	assert.Equal(t, decisionReasonNoMatchingRule, records[2].DecisionReason)
 }
 
 func TestConcurrentHookRecordsAndUnsafePaths(t *testing.T) {

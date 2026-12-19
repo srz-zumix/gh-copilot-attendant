@@ -4,11 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cli/cli/v2/pkg/cmdutil"
 	"github.com/spf13/cobra"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotbilling"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettingscmd"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/render"
+	"github.com/srz-zumix/go-gh-extension/pkg/cmdflags"
+	sharedrender "github.com/srz-zumix/go-gh-extension/pkg/render"
 )
 
 // NewAICreditCmd creates the "ai-credit" command.
@@ -16,7 +17,7 @@ func NewAICreditCmd(service *copilotbilling.Service) *cobra.Command {
 	var target copilotbilling.TargetInput
 	var opts copilotbilling.UsageOptions
 	var groupBy string
-	var exporter cmdutil.Exporter
+	var output sharedrender.RendererOptions
 
 	cmd := &cobra.Command{
 		Use:   "ai-credit",
@@ -56,7 +57,7 @@ raw report, including token counts, is exported.`,
 			if err != nil {
 				return fmt.Errorf("view AI credit usage: %w", err)
 			}
-			r := render.NewOutputRenderer(exporter, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			r := render.NewOutputRenderer(output, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if by == copilotbilling.GroupByNone {
 				err = render.RenderAICreditUsage(r, report)
 			} else {
@@ -84,6 +85,6 @@ raw report, including token counts, is exported.`,
 	f.IntVar(&opts.Year, "year", 0, "year to report (default: the current year)")
 	cmd.MarkFlagsMutuallyExclusive("org", "enterprise", "user")
 	_ = cmd.RegisterFlagCompletionFunc("group-by", cobra.FixedCompletions(copilotbilling.GroupByValues(), cobra.ShellCompDirectiveNoFileComp))
-	cmdutil.AddFormatFlags(cmd, &exporter)
+	cmdflags.AddFormatFlags(cmd, &output, "", []string{sharedrender.FormatMarkdown})
 	return cmd
 }

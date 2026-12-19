@@ -11,7 +11,7 @@ import (
 func NewCopilotCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "copilot",
-		Short: "Manage GitHub Copilot integrations and code review settings",
+		Short: "Manage GitHub Copilot integrations, instructions, and code review settings",
 	}
 	cmd.AddCommand(copilotext.NewExtensionCmd(copilotext.Config{
 		ToolName:    "gh-copilot-attendant",
@@ -23,6 +23,7 @@ func NewCopilotCmd() *cobra.Command {
 			},
 		},
 	}))
+	cmd.AddCommand(copilot.NewInstructionsCmd())
 	cmd.AddCommand(copilot.NewSettingsCmd())
 	return cmd
 }

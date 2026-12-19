@@ -8,7 +8,7 @@ require (
 	github.com/google/go-github/v93 v93.0.0
 	github.com/itchyny/gojq v0.12.20
 	github.com/spf13/cobra v1.10.2
-	github.com/srz-zumix/go-gh-extension v0.8.1
+	github.com/srz-zumix/go-gh-extension v0.8.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1

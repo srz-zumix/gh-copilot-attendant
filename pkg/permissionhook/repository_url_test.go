@@ -167,14 +167,14 @@ func TestRepositoryURLDecisionsUseHookCWD(t *testing.T) {
 	assert.Equal(t, BehaviorDeny, DecidePreToolUse(cfg, req).Behavior)
 	cfg.Hooks.PermissionRequest.Deny.Tools = nil
 	req.SandboxBypass = true
-	assert.Equal(t, Decision{}, Decide(cfg, req))
-	assert.Equal(t, Decision{}, DecidePreToolUse(cfg, req))
+	assert.Equal(t, decisionReasonSandboxBypass, evaluatePermissionRequest(cfg, req).reason)
+	assert.Equal(t, decisionReasonSandboxBypass, evaluatePreToolUse(cfg, req).reason)
 	req.SandboxBypass = false
 	req.Arguments["unknown"] = []byte("true")
-	assert.Equal(t, Decision{}, Decide(cfg, req))
+	assert.Equal(t, decisionReasonUnsupportedInput, evaluatePermissionRequest(cfg, req).reason)
 	cfg.Hooks.PermissionRequest.Allow.ScopedTools[0].AllowDespiteNativeDeny = false
 	delete(req.Arguments, "unknown")
-	assert.Equal(t, Decision{}, Decide(cfg, req))
+	assert.Equal(t, decisionReasonUnsupportedInput, evaluatePermissionRequest(cfg, req).reason)
 }
 
 func TestRepositoryURLOriginResolution(t *testing.T) {
