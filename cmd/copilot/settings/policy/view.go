@@ -3,17 +3,18 @@ package policy
 import (
 	"fmt"
 
-	"github.com/cli/cli/v2/pkg/cmdutil"
 	"github.com/spf13/cobra"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettings"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettingscmd"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/render"
+	"github.com/srz-zumix/go-gh-extension/pkg/cmdflags"
+	sharedrender "github.com/srz-zumix/go-gh-extension/pkg/render"
 )
 
 // NewViewCmd creates the "policy view" command.
 func NewViewCmd(service *copilotsettings.Service) *cobra.Command {
 	var target copilotsettings.TargetInput
-	var exporter cmdutil.Exporter
+	var output sharedrender.RendererOptions
 
 	cmd := &cobra.Command{
 		Use:   "view",
@@ -31,7 +32,7 @@ Use --format json with --jq or --template to format the result.`,
 			if err != nil {
 				return fmt.Errorf("view Copilot code review policy: %w", err)
 			}
-			r := render.NewOutputRenderer(exporter, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			r := render.NewOutputRenderer(output, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if err := render.RenderCopilotCodeReviewPolicy(r, policy); err != nil {
 				return fmt.Errorf("render Copilot code review policy: %w", err)
 			}
@@ -39,6 +40,6 @@ Use --format json with --jq or --template to format the result.`,
 		},
 	}
 	copilotsettingscmd.AddTargetFlags(cmd, &target, true)
-	cmdutil.AddFormatFlags(cmd, &exporter)
+	cmdflags.AddFormatFlags(cmd, &output, "", []string{sharedrender.FormatMarkdown})
 	return cmd
 }

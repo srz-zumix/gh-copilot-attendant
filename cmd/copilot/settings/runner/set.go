@@ -3,12 +3,13 @@ package runner
 import (
 	"fmt"
 
-	"github.com/cli/cli/v2/pkg/cmdutil"
 	"github.com/spf13/cobra"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettings"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettingscmd"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/render"
+	"github.com/srz-zumix/go-gh-extension/pkg/cmdflags"
 	"github.com/srz-zumix/go-gh-extension/pkg/gh"
+	sharedrender "github.com/srz-zumix/go-gh-extension/pkg/render"
 )
 
 // NewSetCmd creates the "runner set" command.
@@ -16,7 +17,7 @@ func NewSetCmd(service *copilotsettings.Service) *cobra.Command {
 	var target copilotsettings.TargetInput
 	var options copilotsettings.RunnerOptions
 	var allowCustomization bool
-	var exporter cmdutil.Exporter
+	var output sharedrender.RendererOptions
 
 	cmd := &cobra.Command{
 		Use:   "set",
@@ -42,7 +43,7 @@ Use --format json with --jq or --template to format the updated configuration.`,
 			if err != nil {
 				return fmt.Errorf("set Copilot code review runner: %w", err)
 			}
-			r := render.NewOutputRenderer(exporter, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			r := render.NewOutputRenderer(output, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if err := render.RenderCopilotCodeReviewRunner(r, runner); err != nil {
 				return fmt.Errorf("runner update for %s succeeded but rendering its result failed: %w", resolved, err)
 			}
@@ -61,6 +62,6 @@ Use --format json with --jq or --template to format the updated configuration.`,
 	if err := cmd.RegisterFlagCompletionFunc("type", cobra.FixedCompletions(gh.CopilotCodeReviewRunnerTypes, cobra.ShellCompDirectiveNoFileComp)); err != nil {
 		panic(fmt.Errorf("register --type completion: %w", err))
 	}
-	cmdutil.AddFormatFlags(cmd, &exporter)
+	cmdflags.AddFormatFlags(cmd, &output, "", []string{sharedrender.FormatMarkdown})
 	return cmd
 }

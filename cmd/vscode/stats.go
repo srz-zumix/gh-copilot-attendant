@@ -6,6 +6,7 @@ import (
 
 	"github.com/cli/cli/v2/pkg/cmdutil"
 	"github.com/spf13/cobra"
+	"github.com/srz-zumix/go-gh-extension/pkg/cmdflags"
 	"github.com/srz-zumix/go-gh-extension/pkg/copilotext"
 	"github.com/srz-zumix/go-gh-extension/pkg/parser"
 	"github.com/srz-zumix/go-gh-extension/pkg/render"
@@ -26,7 +27,7 @@ func NewStatsCmd() *cobra.Command {
 	var sandboxes []string
 	var includeLogStats bool
 	var top int
-	var exporter cmdutil.Exporter
+	var output render.RendererOptions
 
 	cmd := &cobra.Command{
 		Use:   "stats",
@@ -119,7 +120,7 @@ Only the stable, non-Insiders VS Code installation on macOS is supported.`,
 				return fmt.Errorf("collect vscode stats: %w", err)
 			}
 
-			r := render.NewRenderer(render.RendererOptions{Exporter: exporter})
+			r := render.NewRenderer(output)
 			if err := r.RenderVSCodeStats(stats); err != nil {
 				return fmt.Errorf("render vscode stats: %w", err)
 			}
@@ -144,7 +145,7 @@ Only the stable, non-Insiders VS Code installation on macOS is supported.`,
 	cmd.MarkFlagsMutuallyExclusive("all", "cwd", "worktree")
 	cmd.MarkFlagsMutuallyExclusive("since", "period")
 	cmd.MarkFlagsMutuallyExclusive("agent", "include-log-stats")
-	cmdutil.AddFormatFlags(cmd, &exporter)
+	cmdflags.AddFormatFlags(cmd, &output, "", []string{render.FormatMarkdown})
 
 	return cmd
 }

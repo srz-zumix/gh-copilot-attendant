@@ -86,6 +86,10 @@ hooks:
 			assert.Equal(t, tt.want, Decide(cfg, req).Behavior)
 		})
 	}
+	outside := scopedRequest(t, "view", root, map[string]any{"path": filepath.Join(other, "outside.txt")})
+	assert.Equal(t, decisionReasonOutsideScope, evaluatePreToolUse(cfg, outside).reason)
+	unsupported := scopedRequest(t, "view", root, map[string]any{"path": "inside.txt", "unknown": true})
+	assert.Equal(t, decisionReasonUnsupportedInput, evaluatePreToolUse(cfg, unsupported).reason)
 	assert.Equal(t, BehaviorAllow, Decide(cfg, scopedRequest(t, "list_repositories", root, nil)).Behavior)
 	assert.Equal(t, BehaviorAllow, DecidePreToolUse(cfg, scopedRequest(t, "list_repositories", root, map[string]any{})).Behavior)
 	assert.Equal(t, BehaviorNone, DecidePreToolUse(cfg, scopedRequest(t, "list_repositories", root, map[string]any{"unexpected": true})).Behavior)

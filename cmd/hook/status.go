@@ -2,14 +2,16 @@ package hook
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/permissionhook"
+	"github.com/srz-zumix/go-gh-extension/pkg/parser"
 )
 
 // NewStatusCmd creates the "status" command.
 func NewStatusCmd() *cobra.Command {
-	var hookPath, configPath string
+	var hookPath, configPath, recent string
 
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -24,12 +26,35 @@ register permissionRequest hooks are reported as warnings.
 The hook file defaults to $COPILOT_HOME/hooks/gh-copilot-attendant.json (default
 ~/.copilot/hooks/gh-copilot-attendant.json); use --path to inspect another file.
 A config path pinned by the hook wins; otherwise --config, then
-$GH_COPILOT_ATTENDANT_CONFIG, then the default config path is used.`,
+$GH_COPILOT_ATTENDANT_CONFIG, then the default config path is used.
+
+Use --recent with a duration (e.g. 7d) to summarize recorded hook evaluations
+from the current Copilot profile. The window ends when the command starts.
+No-decision evaluations continue to normal permission handling; they do not
+prove that a human prompt appeared. Older hook versions did not log these
+evaluations.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			started := time.Now().UTC()
 			st, err := permissionhook.InspectHook(hookPath, configPath)
 			if err != nil {
 				return fmt.Errorf("failed to inspect hook: %w", err)
+			}
+			if recent != "" {
+				period, err := parser.ParsePeriod(recent)
+				if err != nil {
+					return fmt.Errorf("parse --recent: %w", err)
+				}
+				if period <= 0 {
+					return fmt.Errorf("--recent must be a positive duration")
+				}
+				if st.LogPathError != nil {
+					return fmt.Errorf("resolve hook log path: %w", st.LogPathError)
+				}
+				st.Recent, err = permissionhook.ReadRecentHookActivity(st.LogPath, started.Add(-period), started)
+				if err != nil {
+					return fmt.Errorf("read recent hook activity: %w", err)
+				}
 			}
 			return permissionhook.WriteStatus(cmd.OutOrStdout(), st)
 		},
@@ -37,5 +62,6 @@ $GH_COPILOT_ATTENDANT_CONFIG, then the default config path is used.`,
 	f := cmd.Flags()
 	f.StringVar(&configPath, "config", "", "Config file path when the hook does not pin one")
 	f.StringVar(&hookPath, "path", "", "Hook config file path")
+	f.StringVar(&recent, "recent", "", "Summarize hook evaluations from this duration (e.g. 7d)")
 	return cmd
 }

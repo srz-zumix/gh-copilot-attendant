@@ -1,7 +1,9 @@
 package render
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -54,6 +56,31 @@ func TestRenderAICreditUsageShareWithoutPositiveGrossTotal(t *testing.T) {
 	output := sharedrender.NewStringRenderer(nil)
 	require.NoError(t, RenderAICreditUsage(&output.Renderer, report))
 	assert.Regexp(t, `fixture-model[^\n]*n/a`, output.Stdout.String())
+}
+
+func TestRenderAICreditUsageMarkdown(t *testing.T) {
+	report := fixtureAICreditReport()
+	for _, tt := range []struct {
+		name   string
+		header string
+		render func(*sharedrender.Renderer) error
+	}{
+		{"ungrouped", "PRODUCT", func(r *sharedrender.Renderer) error {
+			return RenderAICreditUsage(r, report)
+		}},
+		{"grouped", "MODEL", func(r *sharedrender.Renderer) error {
+			return RenderAICreditUsageSummary(r, copilotbilling.SummarizeUsage(report, copilotbilling.GroupByModel))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			r := NewOutputRenderer(sharedrender.RendererOptions{Format: sharedrender.FormatMarkdown}, &out, io.Discard)
+			require.NoError(t, tt.render(r))
+			assert.Regexp(t, `(?m)^\| +`+tt.header+` +\|[^\n]+\n\|[-:| ]+\|$`, out.String())
+			assert.Regexp(t, `(?m)^\|[^\n]*model-a[^\n]*85\.7%[^\n]*\|$`, out.String())
+			assert.Contains(t, out.String(), "\n\nTotal (USD): gross 3.50")
+		})
+	}
 }
 
 func TestRenderAICreditUsageJSONKeepsTokens(t *testing.T) {
