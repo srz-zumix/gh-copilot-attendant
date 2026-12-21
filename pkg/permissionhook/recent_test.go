@@ -15,6 +15,9 @@ import (
 )
 
 func TestReadRecentHookActivity(t *testing.T) {
+	if !loggingSupported() {
+		t.Skip("private hook logging is not supported in this build")
+	}
 	dir := t.TempDir()
 	t.Setenv("COPILOT_HOME", dir)
 	since := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
@@ -55,7 +58,7 @@ func TestReadRecentHookActivity(t *testing.T) {
 	}, summary.Counts[2])
 
 	var output bytes.Buffer
-	WriteStatus(&output, &HookStatus{Recent: summary})
+	require.NoError(t, WriteStatus(&output, &HookStatus{Recent: summary}))
 	assert.Contains(t, output.String(), "Evaluations: 3 (allow 1, deny 0, no decision 2)")
 	assert.Contains(t, output.String(), "outside_scope_or_unresolvable: 1")
 	assert.Contains(t, output.String(), "Malformed or oversized records skipped: 2")
@@ -63,6 +66,9 @@ func TestReadRecentHookActivity(t *testing.T) {
 }
 
 func TestReadRecentHookActivityMissingLogAndInvalidWindow(t *testing.T) {
+	if !loggingSupported() {
+		t.Skip("private hook logging is not supported in this build")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "missing.jsonl")
 	since := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
@@ -81,5 +87,18 @@ func TestHookRecordValidDecisionReason(t *testing.T) {
 	}
 	assert.True(t, record.Valid())
 	record.DecisionReason = "raw command content"
+	assert.False(t, record.Valid())
+}
+
+func TestHookRecordValidNoDecisionWarningOutput(t *testing.T) {
+	record := HookRecord{
+		Version: 1, Timestamp: time.Now(), Event: "preToolUse", Decision: "none",
+		DecisionReason: decisionReasonEvaluationIncomplete, Status: "success", Output: "write_succeeded",
+	}
+	assert.True(t, record.Valid())
+	record.Status = "output_error"
+	record.Output = "write_failed"
+	assert.True(t, record.Valid())
+	record.Output = "not_attempted"
 	assert.False(t, record.Valid())
 }

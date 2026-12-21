@@ -57,12 +57,12 @@ func (r HookRecord) Valid() bool {
 	}
 	switch r.Status {
 	case "success":
-		return (r.Decision == "none" && r.Output == "not_attempted") ||
+		return (r.Decision == "none" && (r.Output == "not_attempted" || r.Output == "write_succeeded")) ||
 			(r.Decision != "none" && r.Output == "write_succeeded")
 	case "input_error":
 		return r.Decision == "none" && r.Output == "not_attempted"
 	case "output_error":
-		return r.Decision != "none" && r.Output == "write_failed"
+		return r.Output == "write_failed"
 	default:
 		return false
 	}

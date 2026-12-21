@@ -326,10 +326,10 @@ func WriteStatus(w io.Writer, st *HookStatus) error {
 }
 
 func writeRecentHookActivity(w io.Writer, recent *RecentHookActivity) {
-	fmt.Fprintf(w, "\nRecent hook evaluations (%s to %s; current Copilot profile):\n",
+	_, _ = fmt.Fprintf(w, "\nRecent hook evaluations (%s to %s; current Copilot profile):\n",
 		recent.Since.Format(time.RFC3339), recent.Until.Format(time.RFC3339))
 	if !recent.LogFound {
-		fmt.Fprintln(w, "No hook log exists for this profile.")
+		_, _ = fmt.Fprintln(w, "No hook log exists for this profile.")
 		return
 	}
 	total, allowed, denied, undecided := 0, 0, 0, 0
@@ -344,12 +344,12 @@ func writeRecentHookActivity(w io.Writer, recent *RecentHookActivity) {
 			undecided += entry.Count
 		}
 	}
-	fmt.Fprintf(w, "Evaluations: %d (allow %d, deny %d, no decision %d)\n", total, allowed, denied, undecided)
+	_, _ = fmt.Fprintf(w, "Evaluations: %d (allow %d, deny %d, no decision %d)\n", total, allowed, denied, undecided)
 	if total == 0 {
-		fmt.Fprintln(w, "No valid hook evaluations were recorded in this period.")
+		_, _ = fmt.Fprintln(w, "No valid hook evaluations were recorded in this period.")
 	}
 	if undecided > 0 {
-		fmt.Fprintln(w, "No-decision reasons (these calls continued to normal permission handling):")
+		_, _ = fmt.Fprintln(w, "No-decision reasons (these calls continued to normal permission handling):")
 		reasons := make(map[string]int)
 		for _, entry := range recent.Counts {
 			if entry.Decision == "none" {
@@ -362,24 +362,24 @@ func writeRecentHookActivity(w io.Writer, recent *RecentHookActivity) {
 		}
 		sort.Strings(names)
 		for _, reason := range names {
-			fmt.Fprintf(w, "  %s: %d\n", reason, reasons[reason])
+			_, _ = fmt.Fprintf(w, "  %s: %d\n", reason, reasons[reason])
 		}
 	}
 	if len(recent.Counts) > 0 {
-		fmt.Fprintln(w, "By event, tool, decision, reason, and output status:")
+		_, _ = fmt.Fprintln(w, "By event, tool, decision, reason, and output status:")
 		for _, entry := range recent.Counts {
-			fmt.Fprintf(w, "  %s %s %s %s %s: %d\n",
+			_, _ = fmt.Fprintf(w, "  %s %s %s %s %s: %d\n",
 				entry.Event, displayUnknown(entry.Tool), entry.Decision, entry.Reason, entry.Status, entry.Count)
 		}
 	}
 	if recent.Malformed > 0 {
-		fmt.Fprintf(w, "Malformed or oversized records skipped: %d\n", recent.Malformed)
+		_, _ = fmt.Fprintf(w, "Malformed or oversized records skipped: %d\n", recent.Malformed)
 	}
 	if recent.SkippedBytes > 0 {
-		fmt.Fprintf(w, "Older log data skipped at the 64 MiB scan limit: %d bytes\n", recent.SkippedBytes)
+		_, _ = fmt.Fprintf(w, "Older log data skipped at the 64 MiB scan limit: %d bytes\n", recent.SkippedBytes)
 	}
-	fmt.Fprintln(w, "Older logs do not contain no-decision evaluations; missing, disabled, or unlogged hooks are not visible.")
-	fmt.Fprintln(w, "A no-decision evaluation means the hook passed the call to normal permission handling; it does not prove a human prompt appeared.")
+	_, _ = fmt.Fprintln(w, "Older logs do not contain no-decision evaluations; missing, disabled, or unlogged hooks are not visible.")
+	_, _ = fmt.Fprintln(w, "A no-decision evaluation means the hook passed the call to normal permission handling; it does not prove a human prompt appeared.")
 }
 
 func displayUnknown(value string) string {
