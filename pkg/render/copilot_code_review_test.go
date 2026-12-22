@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"testing"
@@ -80,14 +81,25 @@ func TestRenderCopilotCodeReviewRunner(t *testing.T) {
 		assert.Contains(t, output.Stdout.String(), value)
 	}
 
-	jsonOutput := sharedrender.NewStringRenderer(cmdutil.NewJSONExporter())
-	require.NoError(t, RenderCopilotCodeReviewRunner(&jsonOutput.Renderer, runner))
+	var jsonOutput bytes.Buffer
+	jsonRenderer := NewOutputRenderer(sharedrender.RendererOptions{Exporter: cmdutil.NewJSONExporter()}, &jsonOutput, io.Discard)
+	require.NoError(t, RenderCopilotCodeReviewRunner(jsonRenderer, runner))
 	var body map[string]any
-	require.NoError(t, json.Unmarshal(jsonOutput.Stdout.Bytes(), &body))
+	require.NoError(t, json.Unmarshal(jsonOutput.Bytes(), &body))
 	assert.Equal(t, false, body["allow_repository_customization"])
 	assert.Nil(t, body["runner_group_name"])
 	assert.Equal(t, "coding_agent", body["configured_by"])
 	require.ErrorContains(t, RenderCopilotCodeReviewRunner(&output.Renderer, nil), "non-nil Copilot code review runner")
+}
+
+func TestRenderCopilotCodeReviewRunnerMarkdown(t *testing.T) {
+	var out bytes.Buffer
+	r := NewOutputRenderer(sharedrender.RendererOptions{Format: sharedrender.FormatMarkdown}, &out, io.Discard)
+	require.NoError(t, RenderCopilotCodeReviewRunner(r, &gh.OrganizationCopilotCodeReviewRunner{
+		RunnerType: "labeled", RunnerGroupName: new("fixture|group"),
+	}))
+	assert.Regexp(t, `(?m)^\| +FIELD +\| +VALUE +\|\n\|[-:| ]+\|$`, out.String())
+	assert.Regexp(t, `(?m)^\| +runner\\_group\\_name +\| +fixture\\\|group +\|$`, out.String())
 }
 
 type shortOutputWriter struct{}
@@ -118,7 +130,7 @@ func TestRenderCopilotCodeReviewReportsShortWrites(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewOutputRenderer(nil, shortOutputWriter{}, io.Discard)
+			r := NewOutputRenderer(sharedrender.RendererOptions{}, shortOutputWriter{}, io.Discard)
 			original := r.IO.Out
 			require.ErrorIs(t, tt.render(r), io.ErrShortWrite)
 			assert.Equal(t, original, r.IO.Out)

@@ -82,6 +82,16 @@ Install the interactive dashboard for the current user (the default scope).
 In the GitHub Copilot app, ask: "Open the Copilot attendant dashboard for all
 sessions in the last 7 days."
 
+Ask Copilot CLI to run read-only `git status` and `git diff` separately from
+writes across repositories, without changing tool permissions:
+
+```sh
+gh copilot-attendant copilot instructions split-git-reads enable
+```
+
+See [the instruction controls](docs/usage.md#copilot-instructions-split-git-reads)
+for checking, removing, or printing this instruction.
+
 View or update Copilot code review policies and organization runner settings:
 
 ```sh
@@ -171,18 +181,27 @@ The hook does not expand variable references or inspect `gh` configuration,
 credentials, proxies, or redirects; see the
 [usage guide](docs/usage.md#hook) before enabling this policy.
 
-On Linux and on macOS builds with cgo ACL support, calculated allow and deny
-hook decisions are logged locally by default. Calls without a decision are not
-logged; older no-decision records remain on disk but are excluded from
-statistics. Set `hooks.logging.disabled: true` to turn logging off; see the
-usage guide for privacy and storage details.
+On Linux and on macOS builds with cgo ACL support, hook evaluations are logged
+locally by default. New no-decision records contain only sanitized metadata and
+a fixed reason category; older hook versions did not record them. Use
+`hook status --recent 7d` to summarize recent evaluations. A no-decision means
+the call continued to normal permission handling, not that a human prompt
+necessarily appeared. Set `hooks.logging.disabled: true` to turn logging off;
+see the [usage guide](docs/usage.md#hook-status) for coverage and privacy
+details.
 
 ```sh
-gh copilot-attendant hook status     # show the installed hook and config state
+gh copilot-attendant hook status --recent 7d
 gh copilot-attendant hook disable    # ignore all rules without uninstalling
 gh copilot-attendant hook enable     # apply the rules again
 gh copilot-attendant hook uninstall  # remove the hook config file
 ```
+
+`hook status --recent 7d` shows recent allow, deny, and no-decision evaluations
+with sanitized reason categories. No-decision calls continue to the normal
+permission flow; they are not proof that a human prompt appeared. Older hook
+versions did not record these evaluations. See the
+[usage guide](docs/usage.md#hook-status) for coverage and privacy details.
 
 ### metrics
 
@@ -268,9 +287,10 @@ gh copilot-attendant session stats --period 7d --include-daily-usage --format js
 ```
 
 Inspect the last seven days of local Copilot CLI activity in the current git
-worktree (the default scope). Add `--all` to include every working directory,
-or `--format json` for structured output. The second command filters permission
-requests by their recorded Agent mode and limits usage to sessions with a
+worktree (the default scope). Add `--all` to include every working directory.
+Use `--format markdown` for Markdown tables or `--format json` for structured
+output. The second command filters permission requests by their recorded Agent
+mode and limits usage to sessions with a
 matching request. Filter permission outcomes by exact result with `--result`;
 the dashboard also filters permission requests by clicking Results or
 Read-only/read-write rows. `--sandbox` filters by the recorded

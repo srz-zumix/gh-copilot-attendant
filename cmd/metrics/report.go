@@ -77,7 +77,7 @@ are summed, and rates are derived from the summed values. Values missing from th
 are shown as n/a. Days without a report are listed in the summary; --strict fails instead.
 --top limits ranked tables (0 keeps every row).
 
---format selects md (Markdown with mermaid charts) and/or html (a self-contained page with
+--format selects md (or markdown, with mermaid charts) and/or html (a self-contained page with
 inline CSS and SVG charts). --rich adds dashboard-style KPI cards and breakdown charts to
 HTML and requires --format html. The per-user section, including login names, is included
 only with --section user or --section all, in either mode. User-level reports are also
@@ -307,7 +307,7 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 	f.BoolVar(&createIssue, "create-issue", false, "create an issue and attach the rendered reports as issue artifacts")
 	f.StringVar(&day, "day", "", "report a single day (YYYY-MM-DD) from its 1-day report")
 	f.StringVar(&enterprise, "enterprise", "", "enterprise to report on, as [HOST/]ENTERPRISE")
-	f.StringSliceVar(&formats, "format", nil, "output format: md or html (default md); may be repeated or comma separated")
+	f.StringSliceVar(&formats, "format", nil, "output format: md (alias markdown) or html (default md); may be repeated or comma separated")
 	f.BoolVar(&includeUserBilling, "include-user-billing", false, "fetch per-user AI credit charges and budgets with --section user or --section all")
 	f.BoolVar(&includeTeamBilling, "include-team-billing", false, "aggregate user billing by current organization teams with --section team or --section all")
 	f.IntVar(&issue, "issue", 0, "attach the rendered reports as artifacts to this existing issue number")
@@ -333,7 +333,7 @@ asynchronously, and commits made with a workflow's GITHUB_TOKEN do not trigger b
 	cmd.MarkFlagsMutuallyExclusive("day", "since")
 	cmd.MarkFlagsMutuallyExclusive("day", "until")
 	_ = cmd.RegisterFlagCompletionFunc("section", cobra.FixedCompletions(append(copilotmetrics.SectionNames(), "all"), cobra.ShellCompDirectiveNoFileComp))
-	_ = cmd.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"md", "html"}, cobra.ShellCompDirectiveNoFileComp))
+	_ = cmd.RegisterFlagCompletionFunc("format", cobra.FixedCompletions([]string{"md", "markdown", "html"}, cobra.ShellCompDirectiveNoFileComp))
 
 	return cmd
 }

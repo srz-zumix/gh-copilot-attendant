@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Hook installation modes reported by InspectHook.
@@ -46,6 +47,7 @@ type HookStatus struct {
 	// permissionRequest hooks, which can prevent scoped preToolUse approvals.
 	ConflictingHooks []string
 	NeedsReinstall   bool
+	Recent           *RecentHookActivity
 }
 
 // ConfigStatus summarizes the rules config file used by the hook.
@@ -316,8 +318,75 @@ func WriteStatus(w io.Writer, st *HookStatus) error {
 	if st.NeedsReinstall {
 		b.WriteString("Warning: configured rules require preToolUse; reinstall the hook with --force\n")
 	}
+	if st.Recent != nil {
+		writeRecentHookActivity(&b, st.Recent)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func writeRecentHookActivity(w io.Writer, recent *RecentHookActivity) {
+	_, _ = fmt.Fprintf(w, "\nRecent hook evaluations (%s to %s; current Copilot profile):\n",
+		recent.Since.Format(time.RFC3339), recent.Until.Format(time.RFC3339))
+	if !recent.LogFound {
+		_, _ = fmt.Fprintln(w, "No hook log exists for this profile.")
+		return
+	}
+	total, allowed, denied, undecided := 0, 0, 0, 0
+	for _, entry := range recent.Counts {
+		total += entry.Count
+		switch entry.Decision {
+		case "allow":
+			allowed += entry.Count
+		case "deny":
+			denied += entry.Count
+		case "none":
+			undecided += entry.Count
+		}
+	}
+	_, _ = fmt.Fprintf(w, "Evaluations: %d (allow %d, deny %d, no decision %d)\n", total, allowed, denied, undecided)
+	if total == 0 {
+		_, _ = fmt.Fprintln(w, "No valid hook evaluations were recorded in this period.")
+	}
+	if undecided > 0 {
+		_, _ = fmt.Fprintln(w, "No-decision reasons (these calls continued to normal permission handling):")
+		reasons := make(map[string]int)
+		for _, entry := range recent.Counts {
+			if entry.Decision == "none" {
+				reasons[entry.Reason] += entry.Count
+			}
+		}
+		names := make([]string, 0, len(reasons))
+		for reason := range reasons {
+			names = append(names, reason)
+		}
+		sort.Strings(names)
+		for _, reason := range names {
+			_, _ = fmt.Fprintf(w, "  %s: %d\n", reason, reasons[reason])
+		}
+	}
+	if len(recent.Counts) > 0 {
+		_, _ = fmt.Fprintln(w, "By event, tool, decision, reason, and output status:")
+		for _, entry := range recent.Counts {
+			_, _ = fmt.Fprintf(w, "  %s %s %s %s %s: %d\n",
+				entry.Event, displayUnknown(entry.Tool), entry.Decision, entry.Reason, entry.Status, entry.Count)
+		}
+	}
+	if recent.Malformed > 0 {
+		_, _ = fmt.Fprintf(w, "Malformed or oversized records skipped: %d\n", recent.Malformed)
+	}
+	if recent.SkippedBytes > 0 {
+		_, _ = fmt.Fprintf(w, "Older log data skipped at the 64 MiB scan limit: %d bytes\n", recent.SkippedBytes)
+	}
+	_, _ = fmt.Fprintln(w, "Older logs do not contain no-decision evaluations; missing, disabled, or unlogged hooks are not visible.")
+	_, _ = fmt.Fprintln(w, "A no-decision evaluation means the hook passed the call to normal permission handling; it does not prove a human prompt appeared.")
+}
+
+func displayUnknown(value string) string {
+	if value == "" {
+		return "unknown"
+	}
+	return value
 }
 
 // ResolveHookConfigPath returns explicit when set, then the config path pinned by the

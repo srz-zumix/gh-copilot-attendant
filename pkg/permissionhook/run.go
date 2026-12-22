@@ -11,20 +11,20 @@ import (
 // decision to w. A missing or disabled config file produces no decision.
 // Configuration and input errors produce a progress warning without a decision.
 func Run(r io.Reader, w io.Writer, configPath string) error {
-	return run(r, w, configPath, "permissionRequest", nil, Decide, WriteDecision)
+	return run(r, w, configPath, "permissionRequest", nil, evaluatePermissionRequest, WriteDecision)
 }
 
 // RunPreToolUse handles a preToolUse hook invocation for scoped tools.
 func RunPreToolUse(r io.Reader, w io.Writer, configPath string) error {
-	return run(r, w, configPath, "preToolUse", validatePreToolConfig, DecidePreToolUse, WritePreToolDecision)
+	return run(r, w, configPath, "preToolUse", validatePreToolConfig, evaluatePreToolUse, WritePreToolDecision)
 }
 
 // RunAllRulesPreToolUse handles all configured rules before a tool executes.
 func RunAllRulesPreToolUse(r io.Reader, w io.Writer, configPath string) error {
-	return run(r, w, configPath, "preToolUse", nil, DecideAllRulesPreToolUse, WritePreToolDecision)
+	return run(r, w, configPath, "preToolUse", nil, evaluateAllRulesPreToolUse, WritePreToolDecision)
 }
 
-func run(r io.Reader, w io.Writer, configPath, event string, validate func(*Config) error, decide func(*Config, *Request) Decision, write func(io.Writer, Decision) error) error {
+func run(r io.Reader, w io.Writer, configPath, event string, validate func(*Config) error, decide func(*Config, *Request) decisionEvaluation, write func(io.Writer, Decision) error) error {
 	started := time.Now().UTC()
 	p, err := ResolveConfigPath(configPath)
 	if err != nil {
@@ -49,26 +49,44 @@ func run(r io.Reader, w io.Writer, configPath, event string, validate func(*Conf
 	if err != nil {
 		return writeEvaluationWarning(w, "could not read or parse hook input")
 	}
-	decision := decide(cfg, req)
+	evaluation := decide(cfg, req)
+	decision := evaluation.decision
+	decisionName := string(decision.Behavior)
+	if decision.Behavior == BehaviorNone {
+		decisionName = "none"
+	}
+	reason := evaluation.reason
+	if reason == "" {
+		switch decision.Behavior {
+		case BehaviorAllow:
+			reason = decisionReasonAllowMatched
+		case BehaviorDeny:
+			reason = decisionReasonDenyMatched
+		default:
+			reason = decisionReasonUnknown
+		}
+	}
 	record := HookRecord{
 		Version: 1, Timestamp: started, Event: event, Tool: safeToolName(req.ToolName),
-		SessionID: req.SessionID, Decision: string(decision.Behavior), Status: "success", Output: "not_attempted",
+		Decision: decisionName, DecisionReason: reason,
+		Status: "success", Output: "not_attempted",
 	}
 	if decision.Behavior == BehaviorAllow || decision.Behavior == BehaviorDeny {
+		record.SessionID = req.SessionID
 		record.Target, record.TargetTruncated = truncateTarget(decisionTarget(req), maxTargetBytes)
-		if !cfg.Hooks.Logging.Disabled {
-			defer func() {
-				if err := appendHookRecord(record); err != nil {
-					loggingDiagnostic()
-				}
-			}()
-		}
+	}
+	if !cfg.Hooks.Logging.Disabled {
+		defer func() {
+			if err := appendHookRecord(record); err != nil {
+				loggingDiagnostic()
+			}
+		}()
 	}
 	err = write(w, decision)
 	if err != nil {
 		record.Status = "output_error"
 		record.Output = "write_failed"
-	} else if decision.Behavior != BehaviorNone {
+	} else if decision.Behavior != BehaviorNone || decision.Message != "" {
 		record.Output = "write_succeeded"
 	}
 	return err

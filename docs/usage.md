@@ -31,7 +31,8 @@ gh copilot-attendant billing ai-credit \
   [--org [HOST/]ORG | --enterprise [HOST/]ENTERPRISE | --user [HOST/]USER] \
   [--cost-center <id>] [--day <1-31>] \
   [--filter-user <login> | --organization <org>] \
-  [--format json] [--group-by <none|model|product|sku>] [--jq <expression>] \
+  [--format <json|markdown>] [--group-by <none|model|product|sku>] \
+  [--jq <expression>] \
   [--model <model>] [--month <1-12>] [--product <product>] \
   [--template <template>] [--year <year>]
 ```
@@ -58,7 +59,8 @@ positive. When the summed lines use different units, the unit is shown as
 - `--enterprise`: report on an enterprise as `[HOST/]ENTERPRISE`.
 - `--filter-user`: only include usage of this user (optional; not available
   with `--user` or `--organization`).
-- `--format`: output JSON when set to `json` (optional; default is a table).
+- `--format`: output `json` or a `markdown` table (optional; default is a plain
+  table).
   Without `--group-by`, the raw report, including token counts, is exported;
   otherwise the grouped summary is exported.
 - `--group-by`: sum usage by `none`, `model`, `product`, or `sku` (optional;
@@ -98,7 +100,7 @@ gh copilot-attendant billing ai-credit --enterprise example-enterprise \
 ```sh
 gh copilot-attendant billing budget \
   [--org [HOST/]ORG | --enterprise [HOST/]ENTERPRISE] \
-  [--filter-user <login>] [--format json] [--jq <expression>] \
+  [--filter-user <login>] [--format <json|markdown>] [--jq <expression>] \
   [--scope <scope>] [--sku <sku>] [--template <template>]
 ```
 
@@ -113,7 +115,8 @@ budget, it is shown above the table.
 
 - `--enterprise`: list budgets of an enterprise as `[HOST/]ENTERPRISE`.
 - `--filter-user`: only include budgets that apply to this user (optional).
-- `--format`: output JSON when set to `json` (optional; default is a table).
+- `--format`: output `json` or a `markdown` table (optional; default is a plain
+  table).
 - `--jq` / `-q`: filter JSON with a jq expression (optional; requires
   `--format json`).
 - `--org`: list budgets of an organization as `[HOST/]ORG` (optional; default
@@ -198,6 +201,35 @@ yet. `--scope` defaults to `user`. `--ref` overrides the default git ref
 (`main`). `--dry-run` prints what would be updated. `--force` re-installs even
 when already up to date, or overwrites an unmanaged directory.
 
+#### copilot instructions split-git-reads
+
+```sh
+gh copilot-attendant copilot instructions split-git-reads <enable|disable|status|print>
+```
+
+`enable` installs a [user-level Copilot CLI instruction][cli-instructions]
+that asks Copilot to put read-only `git status` and `git diff` in Bash calls
+separate from writes, without changing the working directory, execution order,
+or success and failure conditions. It is guidance, not enforcement; it does not
+rewrite shell commands or change hook, approval, or sandbox settings.
+
+The file is `instructions/gh-copilot-attendant-split-git-reads.instructions.md`
+under `$COPILOT_HOME` (default: `~/.copilot`). It applies across repositories.
+`disable` removes only the unmodified managed file; `status` reports whether
+that file is installed, not whether it is active in a session. Repeating
+`enable` or `disable` leaves the desired state unchanged. A conflicting or
+edited file at that path is left untouched; inspect and move it manually before
+retrying. Other instruction files are not changed.
+
+Start a new Copilot CLI session, or exit and resume an existing one, to pick up
+changes. Use `print` to get only the instruction text, for example to paste
+into [GitHub Copilot app settings][app-instructions] under **Sessions** →
+**Instructions** → **App instructions**. The command does not edit the app's
+settings, and `disable` does not remove manually pasted copies.
+
+[cli-instructions]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference#instructions
+[app-instructions]: https://docs.github.com/en/copilot/how-tos/github-copilot-app/customize-github-copilot-app#setting-global-instructions
+
 #### copilot settings policy set
 
 ```sh
@@ -245,7 +277,7 @@ causes other than token permissions.
 ```sh
 gh copilot-attendant copilot settings policy view \
   [--enterprise [HOST/]ENTERPRISE | --org [HOST/]ORG \
-   | --repo [HOST/]OWNER/REPO] [--format json] [--jq <expression>] \
+   | --repo [HOST/]OWNER/REPO] [--format <json|markdown>] [--jq <expression>] \
   [--template <template>]
 ```
 
@@ -256,8 +288,8 @@ Human-readable output is the default. Organization output includes
 output includes `policy_state`. A null state remains `null`, not `disabled`.
 An organization response missing the required `effective_state` is an error.
 
-- `--format`: output a single API-shaped JSON object when set to `json`
-  (optional; default is human-readable output).
+- `--format`: output a single API-shaped object with `json` or a table with
+  `markdown` (optional; default is a plain table).
 - `--jq` / `-q`: filter JSON with a jq expression (optional; requires
   `--format json`).
 - `--template` / `-t`: format JSON with a Go template (optional; requires
@@ -267,7 +299,7 @@ An organization response missing the required `effective_state` is an error.
 
 ```sh
 gh copilot-attendant copilot settings runner set --type <standard|labeled> \
-  [--allow-repository-customization[=true|false]] [--format json] \
+  [--allow-repository-customization[=true|false]] [--format <json|markdown>] \
   [--group <name>] [--jq <expression>] [--labels <label[,label...]>]... \
   [--org [HOST/]ORG | --repo [HOST/]OWNER/REPO] [--template <template>]
 ```
@@ -281,8 +313,8 @@ current configuration; no confirmation GET is made.
 - `--allow-repository-customization`: allow repositories to use their own
   runner configuration. The bare flag and `=true` enable it; `=false` disables
   it. When omitted, the current effective value is retained.
-- `--format`: use `json` for a single API-shaped object (optional; default is
-  human-readable output).
+- `--format`: output a single API-shaped object with `json` or a table with
+  `markdown` (optional; default is a plain table).
 - `--group`: runner group name (optional; must not be empty or whitespace).
 - `--jq` / `-q`: filter JSON with a jq expression (optional; requires
   `--format json`).
@@ -308,7 +340,7 @@ mistaken for a failed PUT.
 
 ```sh
 gh copilot-attendant copilot settings runner view \
-  [--org [HOST/]ORG | --repo [HOST/]OWNER/REPO] [--format json] \
+  [--org [HOST/]ORG | --repo [HOST/]OWNER/REPO] [--format <json|markdown>] \
   [--jq <expression>] [--template <template>]
 ```
 
@@ -624,14 +656,16 @@ hooks:
   validated while disabled. Use [hook disable](#hook-disable) and
   [hook enable](#hook-enable) to toggle it.
 
-On Linux and on macOS builds with cgo ACL support, calculated allow and deny
-hook decisions are logged by default to
+On Linux and on macOS builds with cgo ACL support, hook evaluations are logged
+by default to
 `$COPILOT_HOME/gh-copilot-attendant/permission-hook/events.jsonl` (default
 `~/.copilot/gh-copilot-attendant/permission-hook/events.jsonl`). Set
 `hooks.logging.disabled: true` to disable logging independently of hook
-decisions. No-decision calls, missing or disabled configuration, and errors
-before a decision are not logged. Configuration and input evaluation errors
-emit a sanitized hook progress warning and produce no permission decision.
+decisions. Missing or disabled configuration and errors before evaluation are
+not logged. Successfully evaluated no-decision calls record a fixed reason
+category without session ID, target, or raw arguments. Configuration and input
+evaluation errors emit a sanitized hook progress warning and produce no
+permission decision.
 The normal permission flow can still allow the call, and explicit hook deny
 rules are not applied if evaluation fails. Progress warnings are displayed by
 supporting Copilot CLI clients; older or other clients may not display them.
@@ -642,22 +676,26 @@ and falls through to the normal permission flow.
 logging succeeded. Logging is unsupported on other platforms and macOS builds
 without cgo; those builds report a generic diagnostic instead of recording.
 
-The log records the time, hook event, safe tool name, explicit valid session
-ID, calculated decision, and processing and output states, including output
-failures after a decision. Records also include the decision target: the shell
-command line, the `view`
+The log records the time, hook event, safe tool name, calculated decision, and
+processing and output states, including output failures after a decision.
+Allow and deny records also include the explicit valid session ID and decision
+target: the shell command line, the `view`
 path, the `rg`/`grep`/`glob` search paths (or the working directory when none
 are given), or the `web_fetch` URL. Targets are truncated so each record fits
-in 1,024 bytes and are marked as truncated. No-decision records, other tool
-arguments, configuration, and raw errors are not recorded. Command lines can
-contain secrets, and session IDs, tool names, paths, and URLs may be sensitive.
-Existing no-decision records remain in the file but are excluded from
-statistics. The log grows without automatic deletion; manage it manually. Unsafe
-log permissions or write errors
-prevent recording and produce a generic diagnostic without changing the hook
-decision. A record shows the hook's output, not whether Copilot CLI accepted
-it, and does not cover calls that never reached the hook. Updating a dashboard
-source runner does not update an installed hook's pinned executable.
+in 1,024 bytes and are marked as truncated. No-decision records include the
+timestamp, schema version, event, safe tool name, decision/output state, and
+fixed reason category; they omit targets and session IDs. Other tool arguments,
+configuration, and raw errors are not recorded. Command lines can contain
+secrets, and session IDs, tool names, paths, and URLs may be sensitive.
+`hook status --recent` summarizes the current profile's evaluations without
+printing recorded targets; prior hook versions did not record no-decision calls.
+The general `session stats` hook activity section continues to count only
+allow/deny decisions. The log grows without automatic deletion; manage it
+manually. Unsafe log permissions or write errors prevent recording and produce
+a generic diagnostic without changing the hook decision. A record shows the
+hook's output, not whether Copilot CLI accepted it, and does not cover calls
+that never reached the hook. Updating a dashboard source runner does not update
+an installed hook's pinned executable.
 
 An allowed command name does not guarantee a read-only operation. A `:*` rule
 authorizes all remaining arguments; for example, `git diff:*` also permits
@@ -799,7 +837,11 @@ CLI denials.
 #### hook status
 
 ```sh
-gh copilot-attendant hook status [--config <path>] [--path <file>]
+gh copilot-attendant hook status [--config <path>] [--path <file>] [--recent <period>]
+```
+
+```sh
+gh copilot-attendant hook status --recent 7d
 ```
 
 Shows the effective state (`active`, `disabled`, `no config`, `config error`,
@@ -810,12 +852,35 @@ warns if a permissionRequest installation no longer covers configured read
 rules. In preToolUse mode, other
 files in the same hook directory that register `permissionRequest` hooks are
 reported as warnings; hooks from other sources are not inspected.
+Use `--recent` to include a read-only summary of hook evaluations from the
+current Copilot profile. It counts evaluations by event, tool, decision,
+reason, and output status; it never prints logged targets, paths, or arguments.
+New no-decision log entries contain only timestamp, event, safe tool name,
+decision/output state, and a fixed reason category; they contain no session ID,
+target, or raw arguments.
+The time window ends when the command starts. The log scan examines at most the
+latest 64 MiB and reports skipped older bytes, malformed records, and legacy
+records without a reason. Older hook versions did not log no-decision
+evaluations. Missing, disabled, or unlogged hooks are not visible, and a
+no-decision evaluation only means the call continued through normal permission
+handling; it does not prove that Copilot CLI showed a human prompt.
 
 - `--config`: config file path used when the hook does not pin one. Default:
   `$GH_COPILOT_ATTENDANT_CONFIG`, then
   `$XDG_CONFIG_HOME/gh-copilot-attendant/config.yaml`.
 - `--path`: hook config file. Default:
   `$COPILOT_HOME/hooks/gh-copilot-attendant.json`.
+- `--recent`: positive lookback period (`<N>d|w|m|y`, for example `7d`);
+  omitted by default. This reads the permission hook log for the current
+  `$COPILOT_HOME` profile (default `~/.copilot`), independent of `--path` and
+  `--config`. It does not change hook settings.
+
+The hook records only fixed reason categories for new evaluations:
+`no_matching_rule`, `unsupported_input`, `unsupported_syntax`,
+`outside_scope_or_unresolvable`, `sandbox_bypass`, and
+`evaluation_incomplete`. These categories describe the hook's own evaluation,
+not the CLI's final permission decision. `unknown` can indicate a legacy record
+or an evaluation whose reason was unavailable.
 
 #### hook uninstall
 
@@ -845,7 +910,8 @@ gh copilot-attendant metrics report \
   [--allow-public] [--billing-enterprise <slug>] \
   [--create-issue | --issue <number> | --pages] \
   [--day <YYYY-MM-DD> | --since <time> [--until <time>]] \
-  [--format <md|html>]... [--include-team-billing] [--include-user-billing] \
+  [--format <md|markdown|html>]... \
+  [--include-team-billing] [--include-user-billing] \
   [--label <label>]... \
   [--output-dir <dir>] [--repo [HOST/]OWNER/REPO | -R [HOST/]OWNER/REPO] \
   [--rich] [--section <section>]... [--strict] [--title <title>] [--top <n>]
@@ -892,8 +958,8 @@ Exactly one of `--org` or `--enterprise` is required.
 - `--day`: report a single day from its 1-day report (optional, `YYYY-MM-DD`).
   Mutually exclusive with `--since` and `--until`.
 - `--enterprise`: enterprise to report on, as `[HOST/]ENTERPRISE`.
-- `--format`: `md` (Markdown with mermaid charts) or `html` (a self-contained
-  page with inline CSS, SVG charts, collapsible sections and tables)
+- `--format`: `md` or `markdown` (Markdown with mermaid charts) or `html`
+  (a self-contained page with inline CSS, SVG charts, collapsible sections and tables)
   (optional, default `md`). JavaScript enables table sorting and numeric heat
   colors. Tables are expanded by default, or collapsed with `--rich`; sections
   are expanded in both modes.
@@ -1186,7 +1252,7 @@ gh copilot-attendant session stats \
   [--decision-source <source>]... [--command <identifier>]... \
   [--path <pattern>]... [--sandbox <applied|not-applied|unknown>]... \
   [--url <pattern>]... [--include-daily-usage] [--top <n>] \
-  [--format <format>] [--jq <expression>] [--template <template>]
+  [--format <json|markdown>] [--jq <expression>] [--template <template>]
 ```
 
 Scans local Copilot CLI session history under `~/.copilot/session-state` (or
@@ -1338,9 +1404,9 @@ including usage from other modes in that session. Other permission filters do
 not affect usage, and permission filters do not affect Fusion or user-question
 statistics. JSON output reports the Agent modes applied to usage in
 `UsageAgentModes`. `--top` keeps only the top N entries per statistic (default
-`10`; `0` keeps every entry). `--format`, `--jq`, and `--template` follow the
-standard `gh` JSON export flags; without `--format json`, results are printed as
-tables.
+`10`; `0` keeps every entry). Output uses plain tables by default. Use
+`--format markdown` for Markdown tables or `--format json` for structured output.
+`--jq` and `--template` require `--format json`.
 
 `SANDBOX_REQUEST` (`BySandbox` in JSON) groups permission requests by the
 `sandboxApplied` value recorded in the telemetry of the matching
@@ -1466,7 +1532,7 @@ gh copilot-attendant vscode stats \
   [--since <time> | --period <period>] [--until <time>] \
   [--tool <pattern>]... [--model <pattern>]... [--agent <pattern>]... \
   [--sandbox <applied|not-applied|unknown>]... \
-  [--include-log-stats] [--top <n>] [--format <format>] \
+  [--include-log-stats] [--top <n>] [--format <json|markdown>] \
   [--jq <expression>] [--template <template>]
 ```
 
@@ -1513,9 +1579,9 @@ and invocation identities in traversal order. These details are not truncated by
 agent filtering without double-counting shared logs or parent chats; positive
 TTFT sample counts and sums are retained for accurate averaging. This flag
 cannot be combined with `--agent`. `--top` keeps only the top N entries per
-statistic (default `10`; `0` keeps every entry). `--format`, `--jq`, and
-`--template` follow the standard `gh` JSON export flags; without `--format
-json`, results are printed as tables.
+statistic (default `10`; `0` keeps every entry). Output uses plain tables by
+default. Use `--format markdown` for Markdown tables or `--format json` for
+structured output. `--jq` and `--template` require `--format json`.
 
 For example, report only Explore agents' own usage across all workspaces over
 the last seven days:

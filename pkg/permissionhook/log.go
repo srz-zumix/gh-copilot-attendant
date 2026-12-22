@@ -28,8 +28,10 @@ type HookRecord struct {
 	Tool      string    `json:"tool,omitempty"`
 	SessionID string    `json:"session_id,omitempty"`
 	Decision  string    `json:"decision"`
-	Status    string    `json:"status"`
-	Output    string    `json:"output"`
+	// DecisionReason is a stable category and never contains request arguments.
+	DecisionReason string `json:"decision_reason,omitempty"`
+	Status         string `json:"status"`
+	Output         string `json:"output"`
 	// Target is the command, paths, or URL of an allowed or denied call.
 	Target string `json:"target,omitempty"`
 	// TargetTruncated reports that Target was shortened to fit the record.
@@ -47,17 +49,31 @@ func (r HookRecord) Valid() bool {
 	if r.Decision != "none" && r.Decision != "allow" && r.Decision != "deny" {
 		return false
 	}
+	if r.DecisionReason != "" && !validDecisionReason(r.DecisionReason) {
+		return false
+	}
 	if (r.Decision == "none" && (r.Target != "" || r.TargetTruncated)) || !utf8.ValidString(r.Target) {
 		return false
 	}
 	switch r.Status {
 	case "success":
-		return (r.Decision == "none" && r.Output == "not_attempted") ||
+		return (r.Decision == "none" && (r.Output == "not_attempted" || r.Output == "write_succeeded")) ||
 			(r.Decision != "none" && r.Output == "write_succeeded")
 	case "input_error":
 		return r.Decision == "none" && r.Output == "not_attempted"
 	case "output_error":
-		return r.Decision != "none" && r.Output == "write_failed"
+		return r.Output == "write_failed"
+	default:
+		return false
+	}
+}
+
+func validDecisionReason(reason string) bool {
+	switch reason {
+	case decisionReasonAllowMatched, decisionReasonDenyMatched, decisionReasonNoMatchingRule,
+		decisionReasonUnsupportedInput, decisionReasonUnsupportedSyntax, decisionReasonOutsideScope,
+		decisionReasonSandboxBypass, decisionReasonEvaluationIncomplete, decisionReasonUnknown:
+		return true
 	default:
 		return false
 	}

@@ -98,8 +98,11 @@ func validateScopedToolRule(rule ScopedToolRule) error {
 	return nil
 }
 
-func decideScopedTools(rules []ScopedToolRule, req *Request) Decision {
+func decideScopedTools(rules []ScopedToolRule, req *Request) decisionEvaluation {
 	currentRepository := false
+	matchedTool := false
+	unsupportedArguments := false
+	outsideScope := false
 	for _, rule := range rules {
 		matchesTool := false
 		for _, tool := range rule.Tools {
@@ -108,31 +111,67 @@ func decideScopedTools(rules []ScopedToolRule, req *Request) Decision {
 				break
 			}
 		}
-		if !matchesTool || !hasKnownScopedArguments(req) {
+		if !matchesTool {
+			continue
+		}
+		matchedTool = true
+		if !hasKnownScopedArguments(req) || !hasSupportedScopedArguments(req) {
+			unsupportedArguments = true
 			continue
 		}
 		if len(rule.Paths) > 0 && matchScopedPaths(rule.Paths, req) {
-			return Decision{Behavior: BehaviorAllow}
+			return allowDecision()
+		}
+		if len(rule.Paths) > 0 {
+			outsideScope = true
 		}
 		if len(rule.URLs) > 0 && rule.AllowDespiteNativeDeny && matchScopedURLs(rule.URLs, req) {
-			return Decision{Behavior: BehaviorAllow}
+			return allowDecision()
+		}
+		if len(rule.URLs) > 0 && rule.AllowDespiteNativeDeny {
+			outsideScope = true
 		}
 		currentRepository = currentRepository || (rule.CurrentRepository && rule.AllowDespiteNativeDeny)
 	}
 	if currentRepository {
 		requested, ok := stringArgument(req.Arguments, "url")
 		if !ok || !validRepositoryRequestURL(requested) {
-			return Decision{}
+			return noDecision(decisionReasonUnsupportedInput)
 		}
 		remote, err := currentRepositoryRemote(req.CWD)
 		if err != nil {
-			return Decision{Message: "could not resolve the hook cwd's origin repository"}
+			return decisionEvaluation{
+				decision: Decision{Message: "could not resolve the hook cwd's origin repository"},
+				reason:   decisionReasonEvaluationIncomplete,
+			}
 		}
 		if matchesRepositoryURL(remote, requested) {
-			return Decision{Behavior: BehaviorAllow}
+			return allowDecision()
 		}
+		outsideScope = true
 	}
-	return Decision{}
+	switch {
+	case unsupportedArguments:
+		return noDecision(decisionReasonUnsupportedInput)
+	case outsideScope:
+		return noDecision(decisionReasonOutsideScope)
+	case matchedTool:
+		return noDecision(decisionReasonUnsupportedInput)
+	default:
+		return noDecision(decisionReasonNoMatchingRule)
+	}
+}
+
+func hasSupportedScopedArguments(req *Request) bool {
+	if isPathScopedTool(req.ToolName) {
+		_, _, ok := pathArguments(req)
+		return ok
+	}
+	if req.ToolName == "web_fetch" {
+		target, ok := stringArgument(req.Arguments, "url")
+		return ok && validScopedURL(target)
+	}
+	return req.ToolName == "list_repositories" && len(req.Arguments) == 0
 }
 
 func hasKnownScopedArguments(req *Request) bool {

@@ -3,18 +3,19 @@ package billing
 import (
 	"fmt"
 
-	"github.com/cli/cli/v2/pkg/cmdutil"
 	"github.com/spf13/cobra"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotbilling"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettingscmd"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/render"
+	"github.com/srz-zumix/go-gh-extension/pkg/cmdflags"
+	sharedrender "github.com/srz-zumix/go-gh-extension/pkg/render"
 )
 
 // NewBudgetCmd creates the "budget" command.
 func NewBudgetCmd(service *copilotbilling.Service) *cobra.Command {
 	var target copilotbilling.TargetInput
 	var opts copilotbilling.BudgetOptions
-	var exporter cmdutil.Exporter
+	var output sharedrender.RendererOptions
 
 	cmd := &cobra.Command{
 		Use:   "budget",
@@ -43,7 +44,7 @@ Use --format json with --jq or --template to format the result.`,
 			if err != nil {
 				return fmt.Errorf("view billing budgets: %w", err)
 			}
-			r := render.NewOutputRenderer(exporter, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			r := render.NewOutputRenderer(output, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if err := render.RenderBillingBudgets(r, budgets); err != nil {
 				return fmt.Errorf("render billing budgets: %w", err)
 			}
@@ -58,6 +59,6 @@ Use --format json with --jq or --template to format the result.`,
 	f.StringVar(&opts.Scope, "scope", "", "only include budgets of this scope (for example enterprise, organization, repository, cost_center, or user)")
 	f.StringVar(&opts.SKU, "sku", "", "only include budgets of this product SKU (for example ai_credits)")
 	cmd.MarkFlagsMutuallyExclusive("org", "enterprise")
-	cmdutil.AddFormatFlags(cmd, &exporter)
+	cmdflags.AddFormatFlags(cmd, &output, "", []string{sharedrender.FormatMarkdown})
 	return cmd
 }

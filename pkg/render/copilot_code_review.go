@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cli/cli/v2/pkg/cmdutil"
 	"github.com/srz-zumix/gh-copilot-attendant/pkg/copilotsettings"
 	"github.com/srz-zumix/go-gh-extension/pkg/gh"
 	sharedrender "github.com/srz-zumix/go-gh-extension/pkg/render"
@@ -45,8 +44,8 @@ func (w *errorTrackingWriter) Write(p []byte) (int, error) {
 }
 
 // NewOutputRenderer routes renderer output to the command's streams.
-func NewOutputRenderer(exporter cmdutil.Exporter, out, errOut io.Writer) *sharedrender.Renderer {
-	r := sharedrender.NewRenderer(sharedrender.RendererOptions{Exporter: exporter})
+func NewOutputRenderer(options sharedrender.RendererOptions, out, errOut io.Writer) *sharedrender.Renderer {
+	r := sharedrender.NewRenderer(options)
 	if file, ok := out.(*os.File); ok {
 		r.IO.Out = file
 		if file != os.Stdout {
