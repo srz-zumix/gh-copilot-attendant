@@ -3,14 +3,14 @@ module github.com/srz-zumix/gh-copilot-attendant
 go 1.27.3
 
 require (
-	github.com/cli/cli/v2 v2.106.1
+	github.com/cli/cli/v2 v2.108.0
 	github.com/cli/go-gh/v2 v2.17.1
 	github.com/google/go-github/v93 v93.0.0
 	github.com/itchyny/gojq v0.12.21
 	github.com/spf13/cobra v1.10.2
 	github.com/srz-zumix/go-gh-extension v0.8.2
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -85,9 +85,9 @@ require (
 	github.com/thlib/go-timezone-local v0.1.0 // indirect
 	github.com/xo/terminfo v1.3.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
